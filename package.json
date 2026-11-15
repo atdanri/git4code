@@ -1,0 +1,1405 @@
+{
+  "name": "git4code",
+  "displayName": "Git4Code",
+  "description": "Git tool windows for VS Code: commit view with checkboxes, log with graph and filters, file and selection history, annotate, branches popup.",
+  "version": "0.1.0",
+  "publisher": "git4code",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/atdanri/git4code.git"
+  },
+  "homepage": "https://github.com/atdanri/git4code#readme",
+  "bugs": {
+    "url": "https://github.com/atdanri/git4code/issues"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "SCM Providers"
+  ],
+  "extensionDependencies": [
+    "vscode.git"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "git4code-commit",
+          "title": "%view.commit.title%",
+          "icon": "resources/commit.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "git4code-git",
+          "title": "%view.git.title%",
+          "icon": "resources/commit.svg"
+        }
+      ]
+    },
+    "views": {
+      "git4code-commit": [
+        {
+          "type": "webview",
+          "id": "git4code.commitView",
+          "name": "%view.commit.title%"
+        }
+      ],
+      "git4code-git": [
+        {
+          "type": "webview",
+          "id": "git4code.logView",
+          "name": "%view.log.title%",
+          "icon": "$(git-commit)"
+        },
+        {
+          "id": "git4code.stashView",
+          "name": "%view.stash.title%",
+          "icon": "$(archive)",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "git4code.shelfView",
+          "name": "%view.shelf.title%",
+          "icon": "$(inbox)",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "git4code.worktreesView",
+          "name": "%view.worktrees.title%",
+          "visibility": "collapsed",
+          "icon": "$(list-tree)"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "git4code.commit",
+        "title": "%command.commit.title%",
+        "category": "%category%",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "git4code.fetch",
+        "title": "%command.fetch.title%",
+        "category": "%category%",
+        "icon": "$(repo-fetch)"
+      },
+      {
+        "command": "git4code.showHistoryForSelection",
+        "title": "%command.showHistoryForSelection.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.annotate",
+        "title": "%command.annotate.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.closeAnnotations",
+        "title": "%command.closeAnnotations.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.annotate.showDiff",
+        "title": "%command.commitView.showDiff.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.annotate.copyRevision",
+        "title": "%command.annotate.copyRevision.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.commitView.rollback",
+        "title": "%command.commitView.rollback.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.commitView.showDiff",
+        "title": "%command.commitView.showDiff.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.commitView.jumpToSource",
+        "title": "%command.commitView.jumpToSource.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.showLog",
+        "title": "%command.showLog.title%",
+        "category": "%category%",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "git4code.log.selectCommit",
+        "title": "%command.log.selectCommit.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.copyRevision",
+        "title": "%command.annotate.copyRevision.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.checkoutRevision",
+        "title": "%command.log.checkoutRevision.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.newBranch",
+        "title": "%command.log.newBranch.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.newTag",
+        "title": "%command.log.newTag.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.showDiff",
+        "title": "%command.showDiff.title%",
+        "category": "%category%",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "git4code.compareWithRevision",
+        "title": "%command.compareWithRevision.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.compareWithBranch",
+        "title": "%command.compareWithBranch.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.showHistory",
+        "title": "%command.showHistory.title%",
+        "category": "%category%",
+        "icon": "$(history)"
+      },
+      {
+        "command": "git4code.showCurrentRevision",
+        "title": "%command.showCurrentRevision.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.branches",
+        "title": "%command.branches.title%",
+        "category": "%category%",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "git4code.newBranch",
+        "title": "%command.log.newBranch.title%",
+        "category": "%category%",
+        "icon": "$(plus)"
+      },
+      {
+        "command": "git4code.log.branchActions",
+        "title": "%command.log.branchActions.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.gitMenu",
+        "title": "%command.gitMenu.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.add",
+        "title": "%command.add.title%",
+        "category": "%category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "git4code.rollback",
+        "title": "%command.rollback.title%",
+        "category": "%category%",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "git4code.copyPathFromRepositoryRoot",
+        "title": "%command.copyPathFromRepositoryRoot.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.newTag",
+        "title": "%command.newTag.title%",
+        "category": "%category%",
+        "icon": "$(tag)"
+      },
+      {
+        "command": "git4code.push",
+        "title": "%command.push.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.updateProject",
+        "title": "%command.updateProject.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.pull",
+        "title": "%command.pull.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.merge",
+        "title": "%command.merge.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.rebase",
+        "title": "%command.rebase.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.mergeAbort",
+        "title": "%command.mergeAbort.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.rebaseAbort",
+        "title": "%command.rebaseAbort.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.rebaseContinue",
+        "title": "%command.rebaseContinue.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.rebaseSkip",
+        "title": "%command.rebaseSkip.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.resetHead",
+        "title": "%command.resetHead.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.stash",
+        "title": "%command.stash.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.unstash",
+        "title": "%command.unstash.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.cherryPickAbort",
+        "title": "%command.cherryPickAbort.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.cherryPickContinue",
+        "title": "%command.cherryPickContinue.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.revertAbort",
+        "title": "%command.revertAbort.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.resolveConflicts",
+        "title": "%command.resolveConflicts.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.manageRemotes",
+        "title": "%command.manageRemotes.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.cherryPick",
+        "title": "%command.log.cherryPick.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.revert",
+        "title": "%command.log.revert.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.reset",
+        "title": "%command.log.reset.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.undoCommit",
+        "title": "%command.log.undoCommit.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.showStash",
+        "title": "%command.showStash.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.stash.refresh",
+        "title": "%command.stash.refresh.title%",
+        "category": "%category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "git4code.stash.clear",
+        "title": "%command.stash.clear.title%",
+        "category": "%category%",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "git4code.stash.pop",
+        "title": "%command.stash.pop.title%",
+        "category": "%category%",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "git4code.stash.apply",
+        "title": "%command.stash.apply.title%",
+        "category": "%category%",
+        "icon": "$(check)"
+      },
+      {
+        "command": "git4code.stash.drop",
+        "title": "%command.stash.drop.title%",
+        "category": "%category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "git4code.stash.showDiff",
+        "title": "%command.stash.showDiff.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.commitFile",
+        "title": "%command.commitFile.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.shelve",
+        "title": "%command.shelve.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.showShelf",
+        "title": "%command.showShelf.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.shelf.refresh",
+        "title": "%command.shelf.refresh.title%",
+        "category": "%category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "git4code.shelf.unshelve",
+        "title": "%command.shelf.unshelve.title%",
+        "category": "%category%",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "git4code.shelf.delete",
+        "title": "%command.shelf.delete.title%",
+        "category": "%category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "git4code.shelf.showPatch",
+        "title": "%command.shelf.showPatch.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.createPatch",
+        "title": "%command.createPatch.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.applyPatch",
+        "title": "%command.applyPatch.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.editMessage",
+        "title": "%command.log.editMessage.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.fixup",
+        "title": "%command.log.fixup.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.squashInto",
+        "title": "%command.log.squashInto.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.drop",
+        "title": "%command.log.drop.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.interactiveRebase",
+        "title": "%command.log.interactiveRebase.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.squash",
+        "title": "%command.log.squash.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.commitView.ignore",
+        "title": "%command.commitView.ignore.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.pushUpTo",
+        "title": "%command.log.pushUpTo.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.log.createPatch",
+        "title": "%command.log.createPatch.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.unshallow",
+        "title": "%command.unshallow.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.newWorktree",
+        "title": "%command.newWorktree.title%",
+        "category": "%category%",
+        "icon": "$(plus)"
+      },
+      {
+        "command": "git4code.showWorktrees",
+        "title": "%command.showWorktrees.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.worktrees.refresh",
+        "title": "%command.worktrees.refresh.title%",
+        "category": "%category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "git4code.worktrees.open",
+        "title": "%command.worktrees.open.title%",
+        "category": "%category%",
+        "icon": "$(empty-window)"
+      },
+      {
+        "command": "git4code.worktrees.remove",
+        "title": "%command.worktrees.remove.title%",
+        "category": "%category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "git4code.log.browseRepository",
+        "title": "%command.log.browseRepository.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.showExternalLog",
+        "title": "%command.showExternalLog.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.annotate.revision",
+        "title": "%command.annotate.revision.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.annotate.previousRevision",
+        "title": "%command.annotate.previousRevision.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.openLogTab",
+        "title": "%command.openLogTab.title%",
+        "category": "%category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "git4code.commitView.shelve",
+        "title": "%command.shelve.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.shelf.showDiff",
+        "title": "%command.stash.showDiff.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.stash.branch",
+        "title": "%command.stash.branch.title%",
+        "category": "%category%",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "git4code.applyPatchFromClipboard",
+        "title": "%command.applyPatchFromClipboard.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.commitView.delete",
+        "title": "%command.commitView.delete.title%",
+        "category": "%category%"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "git4code.editorContext",
+        "label": "%submenu.git.label%"
+      },
+      {
+        "id": "git4code.explorerContext",
+        "label": "%submenu.git.label%"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "submenu": "git4code.editorContext",
+          "when": "resourceScheme == file",
+          "group": "z_git4code"
+        }
+      ],
+      "git4code.editorContext": [
+        {
+          "command": "git4code.commitFile",
+          "group": "1_commit@1"
+        },
+        {
+          "command": "git4code.add",
+          "group": "1_commit@2"
+        },
+        {
+          "command": "git4code.annotate",
+          "when": "!git4code.annotated",
+          "group": "2_file@1"
+        },
+        {
+          "command": "git4code.closeAnnotations",
+          "when": "git4code.annotated",
+          "group": "2_file@1"
+        },
+        {
+          "command": "git4code.showDiff",
+          "group": "2_file@2"
+        },
+        {
+          "command": "git4code.compareWithRevision",
+          "group": "2_file@3"
+        },
+        {
+          "command": "git4code.compareWithBranch",
+          "group": "2_file@4"
+        },
+        {
+          "command": "git4code.showHistory",
+          "group": "2_file@5"
+        },
+        {
+          "command": "git4code.showHistoryForSelection",
+          "group": "2_file@6"
+        },
+        {
+          "command": "git4code.showCurrentRevision",
+          "group": "2_file@7"
+        },
+        {
+          "command": "git4code.rollback",
+          "group": "2_file@8"
+        },
+        {
+          "command": "git4code.resolveConflicts",
+          "group": "2_resolve@1"
+        },
+        {
+          "command": "git4code.push",
+          "group": "3_remote@1"
+        },
+        {
+          "command": "git4code.pull",
+          "group": "3_remote@2"
+        },
+        {
+          "command": "git4code.fetch",
+          "group": "3_remote@3"
+        },
+        {
+          "command": "git4code.merge",
+          "group": "4_merge@1"
+        },
+        {
+          "command": "git4code.rebase",
+          "group": "4_merge@2"
+        },
+        {
+          "command": "git4code.branches",
+          "group": "5_branches@1"
+        },
+        {
+          "command": "git4code.newBranch",
+          "group": "5_branches@2"
+        },
+        {
+          "command": "git4code.newTag",
+          "group": "5_branches@3"
+        },
+        {
+          "command": "git4code.resetHead",
+          "group": "5_branches@4"
+        },
+        {
+          "command": "git4code.stash",
+          "group": "6_stash@1"
+        },
+        {
+          "command": "git4code.unstash",
+          "group": "6_stash@2"
+        },
+        {
+          "command": "git4code.manageRemotes",
+          "group": "7_remotes@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "git4code.annotate",
+          "when": "editorIsOpen && resourceScheme == file && !git4code.annotated"
+        },
+        {
+          "command": "git4code.closeAnnotations",
+          "when": "git4code.annotated"
+        },
+        {
+          "command": "git4code.annotate.showDiff",
+          "when": "false"
+        },
+        {
+          "command": "git4code.annotate.copyRevision",
+          "when": "false"
+        },
+        {
+          "command": "git4code.showHistoryForSelection",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.commitView.rollback",
+          "when": "false"
+        },
+        {
+          "command": "git4code.commitView.showDiff",
+          "when": "false"
+        },
+        {
+          "command": "git4code.commitView.jumpToSource",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.selectCommit",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.copyRevision",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.checkoutRevision",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.newBranch",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.newTag",
+          "when": "false"
+        },
+        {
+          "command": "git4code.showDiff",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.compareWithRevision",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.compareWithBranch",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.showHistory",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.showCurrentRevision",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.log.branchActions",
+          "when": "false"
+        },
+        {
+          "command": "git4code.add",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.rollback",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.copyPathFromRepositoryRoot",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.log.cherryPick",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.revert",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.reset",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.undoCommit",
+          "when": "false"
+        },
+        {
+          "command": "git4code.stash.pop",
+          "when": "false"
+        },
+        {
+          "command": "git4code.stash.apply",
+          "when": "false"
+        },
+        {
+          "command": "git4code.stash.drop",
+          "when": "false"
+        },
+        {
+          "command": "git4code.stash.showDiff",
+          "when": "false"
+        },
+        {
+          "command": "git4code.commitFile",
+          "when": "editorIsOpen && resourceScheme == file"
+        },
+        {
+          "command": "git4code.shelf.unshelve",
+          "when": "false"
+        },
+        {
+          "command": "git4code.shelf.delete",
+          "when": "false"
+        },
+        {
+          "command": "git4code.shelf.showPatch",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.editMessage",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.fixup",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.squashInto",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.drop",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.interactiveRebase",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.squash",
+          "when": "false"
+        },
+        {
+          "command": "git4code.commitView.ignore",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.pushUpTo",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.createPatch",
+          "when": "false"
+        },
+        {
+          "command": "git4code.worktrees.open",
+          "when": "false"
+        },
+        {
+          "command": "git4code.worktrees.remove",
+          "when": "false"
+        },
+        {
+          "command": "git4code.log.browseRepository",
+          "when": "false"
+        },
+        {
+          "command": "git4code.annotate.revision",
+          "when": "false"
+        },
+        {
+          "command": "git4code.annotate.previousRevision",
+          "when": "false"
+        },
+        {
+          "command": "git4code.commitView.shelve",
+          "when": "false"
+        },
+        {
+          "command": "git4code.shelf.showDiff",
+          "when": "false"
+        },
+        {
+          "command": "git4code.stash.branch",
+          "when": "false"
+        },
+        {
+          "command": "git4code.commitView.delete",
+          "when": "false"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "git4code.commitView.rollback",
+          "when": "webviewId == 'git4code.commitView' && webviewSection == 'change'",
+          "group": "1_modify@1"
+        },
+        {
+          "command": "git4code.commitView.showDiff",
+          "when": "webviewId == 'git4code.commitView' && webviewSection == 'change'",
+          "group": "2_view@1"
+        },
+        {
+          "command": "git4code.commitView.jumpToSource",
+          "when": "webviewId == 'git4code.commitView' && webviewSection == 'change'",
+          "group": "2_view@2"
+        },
+        {
+          "command": "git4code.log.branchActions",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'branch'",
+          "group": "1_branch@1"
+        },
+        {
+          "command": "git4code.log.copyRevision",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit'",
+          "group": "1_copy@1"
+        },
+        {
+          "command": "git4code.log.cherryPick",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit'",
+          "group": "1_copy@3"
+        },
+        {
+          "command": "git4code.log.checkoutRevision",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "2_checkout@1"
+        },
+        {
+          "command": "git4code.log.reset",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "3_reset@1"
+        },
+        {
+          "command": "git4code.log.revert",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit'",
+          "group": "3_reset@2"
+        },
+        {
+          "command": "git4code.log.undoCommit",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "3_reset@3"
+        },
+        {
+          "command": "git4code.log.newBranch",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "5_branch@1"
+        },
+        {
+          "command": "git4code.log.newTag",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "5_branch@2"
+        },
+        {
+          "command": "git4code.log.editMessage",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "4_edit@1"
+        },
+        {
+          "command": "git4code.log.fixup",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "4_edit@2"
+        },
+        {
+          "command": "git4code.log.squashInto",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "4_edit@3"
+        },
+        {
+          "command": "git4code.log.drop",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit'",
+          "group": "4_edit@4"
+        },
+        {
+          "command": "git4code.log.interactiveRebase",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "4_edit@5"
+        },
+        {
+          "command": "git4code.log.squash",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && multiple",
+          "group": "4_edit@3"
+        },
+        {
+          "command": "git4code.commitView.ignore",
+          "when": "webviewId == 'git4code.commitView' && webviewSection == 'change'",
+          "group": "3_ignore@1"
+        },
+        {
+          "command": "git4code.log.createPatch",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "1_copy@2"
+        },
+        {
+          "command": "git4code.log.pushUpTo",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "3_reset@4"
+        },
+        {
+          "command": "git4code.log.browseRepository",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !multiple",
+          "group": "2_checkout@2"
+        },
+        {
+          "command": "git4code.commitView.shelve",
+          "when": "webviewId == 'git4code.commitView' && webviewSection == 'change'",
+          "group": "1_modify@2"
+        },
+        {
+          "command": "git4code.commitView.delete",
+          "when": "webviewId == 'git4code.commitView' && webviewSection == 'change'",
+          "group": "3_ignore@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "submenu": "git4code.explorerContext",
+          "group": "z_git4code"
+        },
+        {
+          "command": "git4code.copyPathFromRepositoryRoot",
+          "group": "6_copypath@90"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "submenu": "git4code.explorerContext",
+          "when": "resourceScheme == file",
+          "group": "z_git4code"
+        },
+        {
+          "command": "git4code.copyPathFromRepositoryRoot",
+          "when": "resourceScheme == file",
+          "group": "1_cutcopypaste@90"
+        }
+      ],
+      "git4code.explorerContext": [
+        {
+          "command": "git4code.commitFile",
+          "group": "1_commit@1"
+        },
+        {
+          "command": "git4code.add",
+          "group": "1_commit@2"
+        },
+        {
+          "command": "git4code.showDiff",
+          "group": "2_file@2",
+          "when": "resourceScheme == file && !explorerResourceIsFolder"
+        },
+        {
+          "command": "git4code.compareWithRevision",
+          "group": "2_file@3",
+          "when": "resourceScheme == file && !explorerResourceIsFolder"
+        },
+        {
+          "command": "git4code.compareWithBranch",
+          "group": "2_file@4",
+          "when": "resourceScheme == file && !explorerResourceIsFolder"
+        },
+        {
+          "command": "git4code.showHistory",
+          "group": "2_file@5"
+        },
+        {
+          "command": "git4code.showCurrentRevision",
+          "group": "2_file@7",
+          "when": "resourceScheme == file && !explorerResourceIsFolder"
+        },
+        {
+          "command": "git4code.rollback",
+          "group": "2_file@8"
+        },
+        {
+          "command": "git4code.resolveConflicts",
+          "group": "2_resolve@1"
+        },
+        {
+          "command": "git4code.push",
+          "group": "3_remote@1"
+        },
+        {
+          "command": "git4code.pull",
+          "group": "3_remote@2"
+        },
+        {
+          "command": "git4code.fetch",
+          "group": "3_remote@3"
+        },
+        {
+          "command": "git4code.merge",
+          "group": "4_merge@1"
+        },
+        {
+          "command": "git4code.rebase",
+          "group": "4_merge@2"
+        },
+        {
+          "command": "git4code.branches",
+          "group": "5_branches@1"
+        },
+        {
+          "command": "git4code.newBranch",
+          "group": "5_branches@2"
+        },
+        {
+          "command": "git4code.newTag",
+          "group": "5_branches@3"
+        },
+        {
+          "command": "git4code.resetHead",
+          "group": "5_branches@4"
+        },
+        {
+          "command": "git4code.stash",
+          "group": "6_stash@1"
+        },
+        {
+          "command": "git4code.unstash",
+          "group": "6_stash@2"
+        },
+        {
+          "command": "git4code.manageRemotes",
+          "group": "7_remotes@1"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "git4code.stash.refresh",
+          "when": "view == git4code.stashView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "git4code.stash.clear",
+          "when": "view == git4code.stashView",
+          "group": "navigation@2"
+        },
+        {
+          "command": "git4code.shelf.refresh",
+          "when": "view == git4code.shelfView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "git4code.newWorktree",
+          "when": "view == git4code.worktreesView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "git4code.worktrees.refresh",
+          "when": "view == git4code.worktreesView",
+          "group": "navigation@2"
+        },
+        {
+          "command": "git4code.openLogTab",
+          "when": "view == git4code.logView",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "git4code.stash.pop",
+          "when": "view == git4code.stashView && viewItem == stash",
+          "group": "inline@1"
+        },
+        {
+          "command": "git4code.stash.apply",
+          "when": "view == git4code.stashView && viewItem == stash",
+          "group": "inline@2"
+        },
+        {
+          "command": "git4code.stash.drop",
+          "when": "view == git4code.stashView && viewItem == stash",
+          "group": "inline@3"
+        },
+        {
+          "command": "git4code.stash.pop",
+          "when": "view == git4code.stashView && viewItem == stash",
+          "group": "1_stash@1"
+        },
+        {
+          "command": "git4code.stash.apply",
+          "when": "view == git4code.stashView && viewItem == stash",
+          "group": "1_stash@2"
+        },
+        {
+          "command": "git4code.stash.drop",
+          "when": "view == git4code.stashView && viewItem == stash",
+          "group": "1_stash@3"
+        },
+        {
+          "command": "git4code.shelf.unshelve",
+          "when": "view == git4code.shelfView && viewItem == shelf",
+          "group": "inline@1"
+        },
+        {
+          "command": "git4code.shelf.delete",
+          "when": "view == git4code.shelfView && viewItem == shelf",
+          "group": "inline@2"
+        },
+        {
+          "command": "git4code.shelf.unshelve",
+          "when": "view == git4code.shelfView && viewItem == shelf",
+          "group": "1_shelf@1"
+        },
+        {
+          "command": "git4code.shelf.showPatch",
+          "when": "view == git4code.shelfView && viewItem == shelf",
+          "group": "1_shelf@2"
+        },
+        {
+          "command": "git4code.shelf.delete",
+          "when": "view == git4code.shelfView && viewItem == shelf",
+          "group": "2_delete@1"
+        },
+        {
+          "command": "git4code.worktrees.open",
+          "when": "view == git4code.worktreesView && viewItem =~ /orktree$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "git4code.worktrees.remove",
+          "when": "view == git4code.worktreesView && viewItem == worktree",
+          "group": "inline@2"
+        },
+        {
+          "command": "git4code.worktrees.open",
+          "when": "view == git4code.worktreesView && viewItem =~ /orktree$/",
+          "group": "1_worktree@1"
+        },
+        {
+          "command": "git4code.worktrees.remove",
+          "when": "view == git4code.worktreesView && viewItem == worktree",
+          "group": "2_remove@1"
+        },
+        {
+          "command": "git4code.stash.branch",
+          "when": "view == git4code.stashView && viewItem == stash",
+          "group": "1_stash@4"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "%category%",
+      "properties": {
+        "git4code.keymap.enabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "%configuration.keymap.enabled.description%"
+        },
+        "git4code.annotate.ignoreWhitespaces": {
+          "type": "boolean",
+          "default": true,
+          "description": "%configuration.annotate.ignoreWhitespaces.description%"
+        },
+        "git4code.annotate.detectMovementsWithinFile": {
+          "type": "boolean",
+          "default": false,
+          "description": "%configuration.annotate.detectMovementsWithinFile.description%"
+        },
+        "git4code.annotate.detectMovementsAcrossFiles": {
+          "type": "boolean",
+          "default": false,
+          "description": "%configuration.annotate.detectMovementsAcrossFiles.description%"
+        },
+        "git4code.branches.showRecent": {
+          "type": "boolean",
+          "default": true,
+          "description": "%configuration.branches.showRecent.description%"
+        },
+        "git4code.branches.showTags": {
+          "type": "boolean",
+          "default": true,
+          "description": "%configuration.branches.showTags.description%"
+        },
+        "git4code.branches.groupByDirectory": {
+          "type": "boolean",
+          "default": false,
+          "description": "%configuration.branches.groupByDirectory.description%"
+        },
+        "git4code.log.highlightCherryPicked": {
+          "type": "boolean",
+          "default": false,
+          "description": "%configuration.log.highlightCherryPicked.description%"
+        },
+        "git4code.update.method": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "merge",
+            "rebase"
+          ],
+          "enumDescriptions": [
+            "%configuration.update.method.ask%",
+            "%configuration.update.method.merge%",
+            "%configuration.update.method.rebase%"
+          ],
+          "default": "ask",
+          "description": "%configuration.update.method.description%"
+        },
+        "git4code.push.protectedBranches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "main",
+            "master"
+          ],
+          "description": "%configuration.push.protectedBranches.description%"
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "command": "git4code.commit",
+        "key": "ctrl+k",
+        "mac": "cmd+k",
+        "when": "config.git4code.keymap.enabled"
+      },
+      {
+        "command": "git4code.add",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a",
+        "when": "config.git4code.keymap.enabled && (editorTextFocus || filesExplorerFocus)"
+      },
+      {
+        "command": "git4code.rollback",
+        "key": "ctrl+alt+z",
+        "mac": "cmd+alt+z",
+        "when": "config.git4code.keymap.enabled && (editorTextFocus || filesExplorerFocus)"
+      },
+      {
+        "command": "git4code.showDiff",
+        "key": "ctrl+d",
+        "mac": "cmd+d",
+        "when": "config.git4code.keymap.enabled && filesExplorerFocus && !inputFocus"
+      },
+      {
+        "command": "git4code.branches",
+        "key": "ctrl+shift+oem_3",
+        "mac": "ctrl+shift+oem_3",
+        "when": "config.git4code.keymap.enabled"
+      },
+      {
+        "command": "git4code.newBranch",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n",
+        "when": "config.git4code.keymap.enabled"
+      },
+      {
+        "command": "git4code.gitMenu",
+        "key": "alt+oem_3",
+        "mac": "ctrl+v",
+        "when": "config.git4code.keymap.enabled"
+      },
+      {
+        "command": "git4code.push",
+        "key": "ctrl+shift+k",
+        "mac": "cmd+shift+k",
+        "when": "config.git4code.keymap.enabled"
+      },
+      {
+        "command": "git4code.updateProject",
+        "key": "ctrl+t",
+        "mac": "cmd+t",
+        "when": "config.git4code.keymap.enabled"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "git4code.stashView",
+        "contents": "%view.stash.empty%"
+      },
+      {
+        "view": "git4code.shelfView",
+        "contents": "%view.shelf.empty%"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run check && node esbuild.mjs --production",
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/webview",
+    "lint": "eslint src",
+    "check": "npm run typecheck && npm run lint && npm run format:check",
+    "pretest": "npm run build && tsc -p .",
+    "test": "vscode-test",
+    "format": "prettier --write \"src/**/*.{ts,css}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,css}\"",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/mocha": "10.0.10",
+    "@types/node": "22.20.5",
+    "@types/vscode": "1.100.0",
+    "@vscode/codicons": "0.0.45",
+    "@vscode/test-cli": "0.0.15",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "4.1.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.14.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.2"
+  }
+}

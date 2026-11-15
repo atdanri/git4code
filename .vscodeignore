@@ -1,0 +1,11 @@
+**
+!dist/**
+dist/**/*.map
+!resources/**
+!package.json
+!package.nls.json
+!LICENSE
+!NOTICE
+!THIRD_PARTY.md
+!CHANGELOG.md
+!README.md

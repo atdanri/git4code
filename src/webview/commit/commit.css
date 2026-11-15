@@ -1,0 +1,248 @@
+@import '@vscode/codicons/dist/codicon.css';
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent);
+}
+
+.toolbar .separator {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--vscode-widget-border, var(--vscode-foreground));
+  opacity: 0.4;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--vscode-icon-foreground);
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.icon-button.active {
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+  color: var(--vscode-inputOption-activeForeground);
+}
+
+.icon-button:focus-visible,
+.tree:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.tree {
+  flex: 1;
+  min-height: 60px;
+  overflow: auto;
+  user-select: none;
+  outline: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding-right: 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.row.selected {
+  background: var(--vscode-list-inactiveSelectionBackground);
+  color: var(--vscode-list-inactiveSelectionForeground);
+}
+
+.tree:focus .row.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.twistie {
+  flex: none;
+  width: 16px;
+  cursor: pointer;
+}
+
+.row input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+  accent-color: var(--vscode-button-background);
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
+/* File status colors, as in the Explorer. Not applied on the active selection, where they are unreadable. */
+.tree:not(:focus) .row .kind-modified,
+.row:not(.selected) .kind-modified {
+  color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+
+.tree:not(:focus) .row .kind-added,
+.row:not(.selected) .kind-added {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+
+.tree:not(:focus) .row .kind-renamed,
+.row:not(.selected) .kind-renamed {
+  color: var(--vscode-gitDecoration-renamedResourceForeground);
+}
+
+.tree:not(:focus) .row .kind-deleted,
+.row:not(.selected) .kind-deleted {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+
+.tree:not(:focus) .row .kind-conflict,
+.row:not(.selected) .kind-conflict {
+  color: var(--vscode-gitDecoration-conflictingResourceForeground);
+}
+
+.tree:not(:focus) .row .kind-unversioned,
+.row:not(.selected) .kind-unversioned {
+  color: var(--vscode-gitDecoration-untrackedResourceForeground);
+}
+
+.empty {
+  padding: 12px;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+.commit-area {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--vscode-widget-border, var(--vscode-sideBarSectionHeader-border, transparent));
+}
+
+.commit-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.amend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+}
+
+.amend input {
+  margin: 0;
+  accent-color: var(--vscode-button-background);
+}
+
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  height: 96px;
+  padding: 4px 6px;
+  resize: none;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+}
+
+textarea::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+
+textarea:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.error {
+  color: var(--vscode-errorForeground);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.buttons button {
+  padding: 4px 12px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.buttons button:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.buttons button.primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+
+.buttons button.primary:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+.buttons button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.buttons button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}

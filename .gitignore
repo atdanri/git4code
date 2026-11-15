@@ -1,0 +1,8 @@
+node_modules/
+dist/
+out/
+.vscode-test/
+*.vsix
+
+# Reference material (screenshots, sources of the original, internal notes); not part of the extension
+context/

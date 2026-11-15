@@ -1,0 +1,229 @@
+@import '@vscode/codicons/dist/codicon.css';
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Source branch → remote : target branch */
+.header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.header .branch {
+  font-weight: 600;
+}
+
+.header select,
+.header input {
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 3px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+}
+
+.header select {
+  background: var(--vscode-dropdown-background, var(--vscode-input-background));
+  color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+}
+
+.header input {
+  width: 220px;
+}
+
+.header select:focus,
+.header input:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.marker {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+  font-size: 0.85em;
+}
+
+.count {
+  margin-left: auto;
+  color: var(--vscode-descriptionForeground);
+}
+
+/* Commits on the left, files of the selected commit on the right */
+.content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+
+.list {
+  flex: 3;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+  background: var(--vscode-editor-background);
+  outline: none;
+  user-select: none;
+}
+
+.list.files {
+  flex: 2;
+}
+
+.list:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+  padding: 0 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.row.selected {
+  background: var(--vscode-list-inactiveSelectionBackground);
+  color: var(--vscode-list-inactiveSelectionForeground);
+}
+
+.list:focus .row.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.row .name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row .description {
+  flex: 0 100 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
+.row .date {
+  flex: none;
+  margin-left: auto;
+}
+
+.list:focus .row.selected .description {
+  color: inherit;
+}
+
+.empty {
+  padding: 16px 8px;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+/* File status colors, as in the Explorer. Not applied on the active selection, where they are unreadable. */
+.list:not(:focus) .row .kind-modified,
+.row:not(.selected) .kind-modified {
+  color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+
+.list:not(:focus) .row .kind-added,
+.row:not(.selected) .kind-added {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+
+.list:not(:focus) .row .kind-renamed,
+.row:not(.selected) .kind-renamed {
+  color: var(--vscode-gitDecoration-renamedResourceForeground);
+}
+
+.list:not(:focus) .row .kind-deleted,
+.row:not(.selected) .kind-deleted {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+
+/* Options and buttons */
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.footer .spacer {
+  flex: 1;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.option input {
+  margin: 0;
+  accent-color: var(--vscode-button-background);
+}
+
+button {
+  padding: 4px 14px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 3px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+button.primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}

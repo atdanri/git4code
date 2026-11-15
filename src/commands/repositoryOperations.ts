@@ -1,0 +1,445 @@
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { loadBranches, type BranchInfo } from '../branches/branchOperations';
+import { runGit, type GitSource } from '../git/exec';
+import { gitSource, pickRepository } from '../git/gitApi';
+import { isInProgress, isShallow, mergeRef, resetHead, type OperationKind, type ResetMode } from '../git/operations';
+import { createStash, listStashes, stashBranch } from '../stash/stashOperations';
+import { resolveCommit } from '../log/logLoader';
+import { askStashBranchName } from '../stash/stashView';
+import { OperationStrings, StashStrings, Strings } from '../strings';
+import type { API, Repository } from '../typings/git';
+import { errorText, runOperation } from '../util/ui';
+
+export type MenuState = Record<OperationKind, boolean> & { shallow: boolean };
+
+export type OperationAction =
+  | 'mergeAbort'
+  | 'rebaseAbort'
+  | 'rebaseContinue'
+  | 'rebaseSkip'
+  | 'cherryPickAbort'
+  | 'cherryPickContinue'
+  | 'revertAbort';
+
+/** Asks for the reset type (reset.type); a hard reset has to be confirmed. */
+export async function pickResetMode(commit: string): Promise<ResetMode | undefined> {
+  const picked = await vscode.window.showQuickPick(
+    [
+      {
+        label: OperationStrings.resetMixed,
+        description: OperationStrings.resetMixedDescription,
+        mode: 'mixed' as const,
+      },
+      { label: OperationStrings.resetSoft, description: OperationStrings.resetSoftDescription, mode: 'soft' as const },
+      { label: OperationStrings.resetHard, description: OperationStrings.resetHardDescription, mode: 'hard' as const },
+      { label: OperationStrings.resetKeep, description: OperationStrings.resetKeepDescription, mode: 'keep' as const },
+    ],
+    { title: `${OperationStrings.resetTitle}: ${commit}`, placeHolder: OperationStrings.resetType },
+  );
+  if (picked?.mode !== 'hard') {
+    return picked?.mode;
+  }
+  // A hard reset discards uncommitted changes for good.
+  const answer = await vscode.window.showWarningMessage(
+    OperationStrings.resetHardConfirmation(commit),
+    { modal: true },
+    OperationStrings.resetHard,
+  );
+  return answer === OperationStrings.resetHard ? 'hard' : undefined;
+}
+
+/**
+ * The repository actions of the Git menu (GitRepositoryActions): Push, Update Project, Pull, Merge, Rebase,
+ * Reset HEAD, Stash. The dialogs of the original are lists and input boxes here.
+ */
+export class RepositoryOperations {
+  constructor(
+    private readonly api: API,
+    /** Opens the Push dialog for a repository. */
+    private readonly pushDialog: (repository: Repository) => void,
+  ) {}
+
+  /** Vcs.Push: opens the Push dialog for the current branch of a repository. */
+  async push(repository?: Repository): Promise<void> {
+    const target = repository ?? (await pickRepository(this.api, OperationStrings.push));
+    if (target) {
+      this.pushDialog(target);
+    }
+  }
+
+  /** Vcs.UpdateProject: integrates the tracked branch into the current branch of every repository. */
+  async updateProject(): Promise<void> {
+    if (this.api.repositories.length === 0) {
+      void vscode.window.showWarningMessage(Strings.noRepository);
+      return;
+    }
+    // Git settings: update method. "ask" shows the Update Project dialog every time.
+    const method = vscode.workspace.getConfiguration('git4code.update').get<string>('method', 'ask');
+    const picked =
+      method === 'merge' || method === 'rebase'
+        ? { rebase: method === 'rebase' }
+        : await vscode.window.showQuickPick(
+            [
+              { label: OperationStrings.updateMerge, rebase: false },
+              { label: OperationStrings.updateRebase, rebase: true },
+            ],
+            { title: OperationStrings.updateProject },
+          );
+    if (!picked) {
+      return;
+    }
+    const skipped: string[] = [];
+    for (const repository of this.api.repositories) {
+      const upstream = repository.state.HEAD?.upstream;
+      if (!upstream) {
+        skipped.push(path.basename(repository.rootUri.fsPath));
+        continue;
+      }
+      const ref = `refs/remotes/${upstream.remote}/${upstream.name}`;
+      await runOperation(OperationStrings.updateProject, repository, async () => {
+        await repository.fetch(upstream.remote, upstream.name);
+        await (picked.rebase ? repository.rebase(ref) : repository.merge(ref));
+      });
+    }
+    if (skipped.length > 0) {
+      void vscode.window.showWarningMessage(OperationStrings.noTrackedBranch(skipped.join(', ')));
+    }
+  }
+
+  /** Git.Pull: fetches a branch of a remote and merges it into the current branch, or rebases onto it. */
+  async pull(): Promise<void> {
+    const repository = await pickRepository(this.api, OperationStrings.pull);
+    if (!repository) {
+      return;
+    }
+    const upstream = repository.state.HEAD?.upstream;
+    const remote = await this.pickRemote(repository, OperationStrings.pull, upstream?.remote);
+    if (!remote) {
+      return;
+    }
+    const branches = (await loadBranches(this.source(repository)))
+      .filter((branch) => branch.kind === 'remote' && branch.name.startsWith(`${remote}/`))
+      .map((branch) => branch.name.slice(remote.length + 1));
+    // The tracked branch first, as it is preselected in the original.
+    const tracked = upstream?.remote === remote ? upstream.name : undefined;
+    const ordered =
+      tracked && branches.includes(tracked) ? [tracked, ...branches.filter((b) => b !== tracked)] : branches;
+    const branch = await vscode.window.showQuickPick(ordered, {
+      title: OperationStrings.pull,
+      placeHolder: OperationStrings.pullBranchPlaceholder(remote),
+    });
+    if (!branch) {
+      return;
+    }
+    const ref = `refs/remotes/${remote}/${branch}`;
+    const source = this.source(repository);
+    const mode = await vscode.window.showQuickPick(
+      [
+        { label: OperationStrings.pullMerge, run: () => repository.merge(ref) },
+        { label: '--rebase', description: OperationStrings.pullRebase, run: () => repository.rebase(ref) },
+        {
+          label: '--ff-only',
+          description: OperationStrings.mergeFfOnly,
+          run: () => mergeRef(source, ref, ['--ff-only']),
+        },
+        { label: '--no-ff', description: OperationStrings.mergeNoFf, run: () => mergeRef(source, ref, ['--no-ff']) },
+        {
+          label: '--squash',
+          description: OperationStrings.mergeSquash,
+          run: () => mergeRef(source, ref, ['--squash']),
+        },
+      ],
+      { title: `${OperationStrings.pull}: ${remote}/${branch}` },
+    );
+    if (mode) {
+      await runOperation(OperationStrings.pull, repository, async () => {
+        await repository.fetch(remote, branch);
+        await mode.run();
+      });
+    }
+  }
+
+  /** Git.Merge: merges a branch into the current branch. */
+  async merge(): Promise<void> {
+    const repository = await pickRepository(this.api, OperationStrings.merge);
+    if (!repository) {
+      return;
+    }
+    const source = this.source(repository);
+    const branch = await this.pickBranch(
+      repository,
+      OperationStrings.mergeTitle(repository.state.HEAD?.name ?? 'HEAD'),
+    );
+    if (!branch) {
+      return;
+    }
+    const option = await vscode.window.showQuickPick(
+      [
+        { label: OperationStrings.merge.replace('…', ''), options: [] as string[] },
+        { label: '--no-ff', description: OperationStrings.mergeNoFf, options: ['--no-ff'] },
+        { label: '--ff-only', description: OperationStrings.mergeFfOnly, options: ['--ff-only'] },
+        { label: '--squash', description: OperationStrings.mergeSquash, options: ['--squash'] },
+        { label: '--no-commit', description: OperationStrings.mergeNoCommit, options: ['--no-commit'] },
+      ],
+      { title: `${OperationStrings.merge.replace('…', '')}: ${branch.name}` },
+    );
+    if (option) {
+      await runOperation(OperationStrings.merge, repository, () => mergeRef(source, branch.ref, option.options));
+    }
+  }
+
+  /** Git.Rebase: rebases the current branch onto another branch. */
+  async rebase(): Promise<void> {
+    const repository = await pickRepository(this.api, OperationStrings.rebase);
+    if (!repository) {
+      return;
+    }
+    const branch = await this.pickBranch(
+      repository,
+      OperationStrings.rebaseTitle(repository.state.HEAD?.name ?? 'HEAD'),
+    );
+    if (!branch) {
+      return;
+    }
+    const option = await vscode.window.showQuickPick(
+      [
+        { label: OperationStrings.rebasePlain, rebaseMerges: false },
+        { label: '--rebase-merges', description: OperationStrings.rebaseMerges, rebaseMerges: true },
+      ],
+      { title: `${OperationStrings.rebasePlain}: ${branch.name}` },
+    );
+    if (option) {
+      await runOperation(OperationStrings.rebase, repository, () =>
+        repository.rebase(branch.ref, { rebaseMerges: option.rebaseMerges }),
+      );
+    }
+  }
+
+  /** Git.Unshallow: fetches the rest of the history of a shallow clone. */
+  async unshallow(): Promise<void> {
+    const repository = await this.shallowRepository();
+    if (!repository) {
+      void vscode.window.showInformationMessage(OperationStrings.notShallow);
+      return;
+    }
+    const source = this.source(repository);
+    await runOperation(OperationStrings.unshallow, repository, () => runGit(source, ['fetch', '--unshallow']));
+  }
+
+  private async shallowRepository(): Promise<Repository | undefined> {
+    for (const repository of this.api.repositories) {
+      if (await isShallow(this.source(repository))) {
+        return repository;
+      }
+    }
+    return undefined;
+  }
+
+  /** Git.Merge.Abort, Git.Rebase.*, Git.CherryPick.*, Git.Revert.Abort */
+  async operationInProgress(action: OperationAction): Promise<void> {
+    const kind = (['merge', 'rebase', 'cherryPick', 'revert'] as const).find((candidate) =>
+      action.startsWith(candidate),
+    );
+    const repository = kind && (await this.repositoryInProgress(kind));
+    if (!repository) {
+      void vscode.window.showInformationMessage(OperationStrings.nothingInProgress);
+      return;
+    }
+    const source = this.source(repository);
+    // --continue would open an editor for the commit message; the message of the commit is kept instead.
+    const git = (...args: string[]): Promise<string> => runGit(source, args, { editor: { message: 'true' } });
+    const tasks: Record<OperationAction, () => Promise<unknown>> = {
+      mergeAbort: () => repository.mergeAbort(),
+      rebaseAbort: () => repository.rebaseAbort(),
+      rebaseContinue: () => git('rebase', '--continue'),
+      rebaseSkip: () => git('rebase', '--skip'),
+      cherryPickAbort: () => git('cherry-pick', '--abort'),
+      cherryPickContinue: () => git('cherry-pick', '--continue'),
+      revertAbort: () => git('revert', '--abort'),
+    };
+    await runOperation(OperationStrings[action], repository, tasks[action]);
+  }
+
+  /** State of the repositories that decides which entries the Git menu shows. */
+  async inProgress(): Promise<MenuState> {
+    const active = async (kind: OperationKind): Promise<boolean> =>
+      (await this.repositoryInProgress(kind)) !== undefined;
+    return {
+      shallow: (await this.shallowRepository()) !== undefined,
+      merge: await active('merge'),
+      rebase: await active('rebase'),
+      cherryPick: await active('cherryPick'),
+      revert: await active('revert'),
+    };
+  }
+
+  /** Git.Reset: moves HEAD (and optionally index and working tree) to a commit. */
+  async resetHead(): Promise<void> {
+    const repository = await pickRepository(this.api, OperationStrings.resetTitle);
+    if (!repository) {
+      return;
+    }
+    const commit = await vscode.window.showInputBox({
+      title: OperationStrings.resetTitle,
+      prompt: OperationStrings.resetCommit,
+      value: 'HEAD',
+    });
+    const revision = commit?.trim();
+    if (!revision) {
+      return;
+    }
+    // The input is resolved to a commit first, so that it cannot be taken as an option such as --hard.
+    const hash = revision.startsWith('-') ? undefined : await resolveCommit(this.source(repository), revision);
+    if (!hash) {
+      void vscode.window.showErrorMessage(
+        `${OperationStrings.resetTitle}: ${OperationStrings.unknownRevision(revision)}`,
+      );
+      return;
+    }
+    const mode = await pickResetMode(revision);
+    if (mode) {
+      await runOperation(OperationStrings.resetTitle, repository, () => resetHead(this.source(repository), mode, hash));
+    }
+  }
+
+  /** Git.Stash: stashes all local changes. */
+  async stash(): Promise<void> {
+    const repository = await pickRepository(this.api, OperationStrings.stashTitle);
+    if (!repository) {
+      return;
+    }
+    const message = await vscode.window.showInputBox({
+      title: OperationStrings.stashTitle,
+      prompt: OperationStrings.stashMessage,
+    });
+    if (message === undefined) {
+      return;
+    }
+    const options = await vscode.window.showQuickPick(
+      [
+        {
+          label: OperationStrings.stashKeepIndex,
+          description: OperationStrings.stashKeepIndexDescription,
+          flag: '--keep-index',
+        },
+        {
+          label: OperationStrings.stashIncludeUntracked,
+          description: OperationStrings.stashIncludeUntrackedDescription,
+          flag: '--include-untracked',
+        },
+      ],
+      { title: OperationStrings.stashTitle, placeHolder: OperationStrings.stashOptions, canPickMany: true },
+    );
+    if (options) {
+      await runOperation(OperationStrings.stashTitle, repository, async () => {
+        const flags = options.map((option) => option.flag);
+        if (!(await createStash(this.source(repository), message, flags))) {
+          void vscode.window.showInformationMessage(OperationStrings.nothingToStash);
+        }
+      });
+    }
+  }
+
+  /** Git.Unstash: applies, pops or drops one of the stashes. */
+  async unstash(): Promise<void> {
+    const repository = await pickRepository(this.api, OperationStrings.unstashTitle);
+    if (!repository) {
+      return;
+    }
+    const stashes = await listStashes(this.source(repository)).catch((error: unknown) => {
+      void vscode.window.showErrorMessage(`${OperationStrings.unstashTitle}: ${errorText(error)}`);
+      return undefined;
+    });
+    if (!stashes) {
+      return;
+    }
+    if (stashes.length === 0) {
+      void vscode.window.showInformationMessage(OperationStrings.noStashes);
+      return;
+    }
+    const stash = await vscode.window.showQuickPick(
+      stashes.map((entry) => ({ label: `stash@{${entry.index}}`, description: entry.description, entry })),
+      { title: OperationStrings.unstashTitle, matchOnDescription: true },
+    );
+    if (!stash) {
+      return;
+    }
+    const { index } = stash.entry;
+    const action = await vscode.window.showQuickPick(
+      [
+        { label: OperationStrings.popStash, run: () => repository.popStash(index) },
+        { label: OperationStrings.applyStash, run: () => repository.applyStash(index) },
+        {
+          label: `${StashStrings.unstashAsBranch}…`,
+          run: async () => {
+            const branch = await askStashBranchName();
+            if (branch) {
+              await stashBranch(this.source(repository), index, branch);
+            }
+          },
+        },
+        {
+          label: OperationStrings.dropStash,
+          run: async () => {
+            const answer = await vscode.window.showWarningMessage(
+              OperationStrings.dropStashConfirmation(stash.description),
+              { modal: true },
+              OperationStrings.dropStash,
+            );
+            if (answer === OperationStrings.dropStash) {
+              await repository.dropStash(index);
+            }
+          },
+        },
+      ],
+      { title: `${stash.label}: ${stash.description}` },
+    );
+    if (action) {
+      await runOperation(action.label, repository, action.run);
+    }
+  }
+
+  private async repositoryInProgress(kind: OperationKind): Promise<Repository | undefined> {
+    for (const repository of this.api.repositories) {
+      const active =
+        kind === 'rebase'
+          ? repository.state.rebaseCommit !== undefined
+          : await isInProgress(this.source(repository), kind);
+      if (active) {
+        return repository;
+      }
+    }
+    return undefined;
+  }
+
+  /** A branch or tag other than the current branch. */
+  private async pickBranch(repository: Repository, title: string): Promise<BranchInfo | undefined> {
+    const items = loadBranches(this.source(repository)).then((branches) =>
+      branches
+        .filter((branch) => !branch.current)
+        .map((branch) => ({ label: `$(${branch.kind === 'tag' ? 'tag' : 'git-branch'}) ${branch.name}`, branch })),
+    );
+    const picked = await vscode.window.showQuickPick(items, { title, placeHolder: Strings.logBranchSearchPlaceholder });
+    return picked?.branch;
+  }
+
+  /** The only remote, or the one the user picks (`preferred` first). */
+  private async pickRemote(repository: Repository, title: string, preferred?: string): Promise<string | undefined> {
+    const names = repository.state.remotes.map((remote) => remote.name);
+    if (names.length === 0) {
+      void vscode.window.showWarningMessage(OperationStrings.noRemotes);
+      return undefined;
+    }
+    if (names.length === 1) {
+      return names[0];
+    }
+    const first = preferred ?? (names.includes('origin') ? 'origin' : undefined);
+    const ordered = first ? [first, ...names.filter((name) => name !== first)] : names;
+    return vscode.window.showQuickPick(ordered, { title, placeHolder: OperationStrings.remotePlaceholder });
+  }
+
+  private source(repository: Repository): GitSource {
+    return gitSource(this.api, repository);
+  }
+}

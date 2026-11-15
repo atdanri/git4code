@@ -1,0 +1,746 @@
+@import '@vscode/codicons/dist/codicon.css';
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  overflow: hidden;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Panes: branches | commits | details */
+/* Carries the context of the log for context menu commands; has no box of its own. */
+.log-root {
+  display: contents;
+  /* The background behind the webview: the panel, or the editor area for a log in an editor tab. */
+  --log-background: var(--vscode-panel-background, var(--vscode-editor-background));
+}
+
+.log-root.in-editor {
+  --log-background: var(--vscode-editor-background);
+}
+
+.branches {
+  flex: none;
+  width: 220px;
+  display: flex;
+  min-width: 0;
+}
+
+.branch-toolbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 2px;
+  border-right: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+}
+
+.branch-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Commits whose change the current branch already contains */
+.commit.cherry-picked .subject {
+  opacity: 0.55;
+}
+
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+}
+
+.details {
+  flex: none;
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.splitter {
+  flex: none;
+  width: 4px;
+  margin: 0 -1px;
+  border-left: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  cursor: col-resize;
+  z-index: 1;
+}
+
+.splitter:hover,
+body.resizing .splitter:active {
+  background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
+}
+
+/* Search fields */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 24px;
+  margin: 4px 6px;
+  padding: 0 4px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+}
+
+.search:focus-within {
+  border-color: var(--vscode-focusBorder);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.search input::placeholder,
+.popup-input::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+
+.search > .codicon {
+  color: var(--vscode-descriptionForeground);
+}
+
+/* Toolbar with the filters */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+  white-space: nowrap;
+}
+
+.toolbar .text-filter {
+  flex: 0 1 220px;
+  min-width: 90px;
+}
+
+.toolbar .spacer {
+  flex: 1;
+}
+
+.icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--vscode-icon-foreground);
+  cursor: pointer;
+}
+
+.text-filter .icon-button {
+  width: 20px;
+  height: 20px;
+}
+
+.icon-button:hover,
+.filter-button:hover,
+.filter-clear:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.icon-button.active {
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+  color: var(--vscode-inputOption-activeForeground);
+}
+
+.icon-button:focus-visible,
+.filter-button:focus-visible,
+.filter-clear:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.filter {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.filter-button,
+.filter-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--vscode-descriptionForeground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.filter-button {
+  min-width: 0;
+}
+
+.filter-label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter.active .filter-button {
+  color: var(--vscode-foreground);
+}
+
+.filter.active .codicon-chevron-down {
+  display: none;
+}
+
+.filter-clear {
+  padding: 0 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Popups of the filters */
+.popup {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 160px;
+  max-width: 360px;
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+}
+
+.popup[hidden] {
+  display: none;
+}
+
+.popup-items {
+  overflow-y: auto;
+}
+
+.popup-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.popup-item span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popup-item:hover,
+.popup-item:focus-visible {
+  outline: none;
+  background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+  color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground));
+}
+
+.popup-input {
+  box-sizing: border-box;
+  height: 24px;
+  margin: 2px;
+  padding: 0 6px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 3px;
+  outline: none;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+}
+
+.popup-input:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
+.popup-separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--vscode-menu-separatorBackground, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
+}
+
+.popup-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 8px;
+}
+
+.popup-button {
+  align-self: flex-end;
+  margin: 4px 2px 2px;
+  padding: 3px 14px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 3px;
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.popup-button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+/* Trees: branches and changed files */
+.tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  user-select: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding-right: 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.row:hover,
+.commit:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.row.selected,
+.commit.selected {
+  background: var(--vscode-list-inactiveSelectionBackground);
+  color: var(--vscode-list-inactiveSelectionForeground);
+}
+
+.tree:focus .row.selected,
+.list:focus .commit.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.twistie {
+  flex: none;
+  width: 16px;
+}
+
+.row .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row .description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
+.tree .empty {
+  padding: 16px 8px;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+/* File status colors, as in the Explorer. Not applied on the active selection, where they are unreadable. */
+.tree:not(:focus) .row .label.kind-modified,
+.row:not(.selected) .label.kind-modified {
+  color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+
+.tree:not(:focus) .row .label.kind-added,
+.row:not(.selected) .label.kind-added {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+
+.tree:not(:focus) .row .label.kind-renamed,
+.row:not(.selected) .label.kind-renamed {
+  color: var(--vscode-gitDecoration-renamedResourceForeground);
+}
+
+.tree:not(:focus) .row .label.kind-deleted,
+.row:not(.selected) .label.kind-deleted {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+
+/* Ref icons: current branch, local branches, remote branches, tags */
+.codicon.ref-current,
+.ref-current > .codicon {
+  color: var(--vscode-charts-yellow, #cca700);
+}
+
+.codicon.ref-local,
+.ref-local > .codicon {
+  color: var(--vscode-charts-green, #89d185);
+}
+
+.codicon.ref-remote,
+.ref-remote > .codicon {
+  color: var(--vscode-charts-purple, #b180d7);
+}
+
+.codicon.ref-tag,
+.ref-tag > .codicon {
+  color: var(--vscode-descriptionForeground);
+}
+
+/* Commit table */
+.list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  user-select: none;
+}
+
+.rows {
+  position: relative;
+  min-width: 420px;
+}
+
+.commit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 22px;
+  padding-right: 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.commit .graph {
+  flex: none;
+}
+
+/* With several repositories: a bar in the color of the repository at the start of every row */
+.root-marker {
+  flex: none;
+  align-self: stretch;
+  width: 4px;
+  margin-right: 2px;
+}
+
+.root-0 {
+  background: var(--vscode-charts-blue, #3794ff);
+}
+.root-1 {
+  background: var(--vscode-charts-green, #89d185);
+}
+.root-2 {
+  background: var(--vscode-charts-purple, #b180d7);
+}
+.root-3 {
+  background: var(--vscode-charts-orange, #d18616);
+}
+.root-4 {
+  background: var(--vscode-charts-red, #f14c4c);
+}
+.root-5 {
+  background: var(--vscode-charts-yellow, #cca700);
+}
+
+/* Subject and ref labels share the space by their width: when they do not fit, both are cut, as in the original */
+.commit .subject {
+  flex: 1 1 auto;
+  min-width: 40px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.refs {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.commit .refs {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 12px;
+}
+
+.ref {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.ref .codicon {
+  flex: none;
+  font-size: 14px;
+}
+
+.ref-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit .author,
+.columns .col-author {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--author-width, 130px);
+  margin-left: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.commit .date,
+.columns .col-date {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--date-width, 118px);
+  margin-left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.commit .hash,
+.columns .col-hash {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--hash-width, 72px);
+  margin-left: 8px;
+  overflow: hidden;
+}
+
+.commit .hash {
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.92em;
+}
+
+.list:focus .commit.selected .hash {
+  color: inherit;
+}
+
+.list.hide-author .author,
+.list.hide-author .col-author,
+.list.hide-date .date,
+.list.hide-date .col-date,
+.list.hide-hash .hash,
+.list.hide-hash .col-hash {
+  display: none;
+}
+
+/* Titles of the columns: stay at the top of the list and share its width, so that they line up with the rows */
+.columns {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 22px;
+  min-width: 420px;
+  padding-right: 8px;
+  background: var(--log-background);
+  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+}
+
+.columns .col-subject {
+  flex: 1;
+  min-width: 40px;
+  padding-left: 10px;
+}
+
+.columns .col-author,
+.columns .col-date,
+.columns .col-hash {
+  position: relative;
+}
+
+/* Grip at the left edge of a column */
+.col-resize {
+  position: absolute;
+  left: -6px;
+  top: 3px;
+  bottom: 3px;
+  width: 6px;
+  border-left: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
+  cursor: col-resize;
+}
+
+.col-resize:hover {
+  border-left-color: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
+}
+
+/* Commits of the current branch */
+.commit.current-branch:not(.selected):not(:hover) {
+  background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 7%, transparent);
+}
+
+.list:focus .commit.selected .ref {
+  color: inherit;
+}
+
+/* Graph: colors of the branches from the chart palette of the theme */
+.graph path {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.graph .c0 {
+  stroke: var(--vscode-charts-blue, #3794ff);
+  fill: var(--vscode-charts-blue, #3794ff);
+}
+
+.graph .c1 {
+  stroke: var(--vscode-charts-green, #89d185);
+  fill: var(--vscode-charts-green, #89d185);
+}
+
+.graph .c2 {
+  stroke: var(--vscode-charts-purple, #b180d7);
+  fill: var(--vscode-charts-purple, #b180d7);
+}
+
+.graph .c3 {
+  stroke: var(--vscode-charts-orange, #d18616);
+  fill: var(--vscode-charts-orange, #d18616);
+}
+
+.graph .c4 {
+  stroke: var(--vscode-charts-red, #f14c4c);
+  fill: var(--vscode-charts-red, #f14c4c);
+}
+
+.graph .c5 {
+  stroke: var(--vscode-charts-yellow, #cca700);
+  fill: var(--vscode-charts-yellow, #cca700);
+}
+
+.graph path[class] {
+  fill: none;
+}
+
+.graph circle:not(.head-ring) {
+  stroke-width: 0;
+}
+
+/* The commit HEAD points to: a ring around the node */
+.graph circle.head-ring {
+  fill: var(--log-background);
+  stroke-width: 1.5;
+}
+
+.status {
+  position: sticky;
+  left: 0;
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+.status.error {
+  color: var(--vscode-errorForeground);
+}
+
+/* A message while commits are shown: a line at the lower edge of the list */
+.status.overlay {
+  bottom: 0;
+  padding: 4px 8px;
+  background: var(--vscode-editorWidget-background);
+  border-top: 1px solid var(--vscode-widget-border, transparent);
+}
+
+/* Details of the selected commit */
+.details .files {
+  flex: 3;
+}
+
+.commit-details {
+  flex: 2;
+  min-height: 0;
+  padding: 6px 10px;
+  overflow: auto;
+  border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  user-select: text;
+}
+
+.commit-details:empty {
+  display: none;
+}
+
+.commit-details .message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.commit-details .meta {
+  margin-top: 6px;
+  color: var(--vscode-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.commit-details .refs {
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.commit-details a {
+  color: var(--vscode-textLink-foreground);
+}

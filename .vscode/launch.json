@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Extension",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}"],
+      // Only the extension host bundle. Do not widen this to dist/**: with the webview bundles
+      // (dist/webview/*.js) in outFiles the debugged extension host of VS Code 1.146 aborts on start
+      // (exit code 134) and the window closes immediately.
+      "outFiles": ["${workspaceFolder}/dist/extension.js"],
+      "preLaunchTask": "npm: watch"
+    }
+  ]
+}

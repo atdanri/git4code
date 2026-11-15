@@ -1,0 +1,252 @@
+@import '@vscode/codicons/dist/codicon.css';
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 6px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+  border-radius: 4px;
+}
+
+.toolbar .spacer {
+  flex: 1;
+}
+
+.toolbar .count {
+  margin-right: 10px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--vscode-icon-foreground);
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.icon-button.active {
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+  color: var(--vscode-inputOption-activeForeground);
+}
+
+.icon-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+/* Same columns as the side-by-side diff below, so each title starts above its side */
+.titles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8em minmax(0, 1fr);
+  padding: 6px 0 4px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.titles .title:last-child {
+  grid-column: 3;
+}
+
+.titles .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Diff of the block */
+.diff {
+  flex: 3;
+  min-height: 80px;
+  overflow: auto;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+  line-height: 1.45;
+  outline: none;
+}
+
+.diff .row {
+  display: grid;
+  min-width: fit-content;
+}
+
+.diff.side-by-side .row {
+  grid-template-columns: minmax(0, 1fr) 4em 4em minmax(0, 1fr);
+}
+
+.diff.unified .row {
+  grid-template-columns: 4em 4em minmax(0, 1fr);
+}
+
+.diff .code {
+  padding: 0 6px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 1.45em;
+}
+
+.diff .number {
+  padding: 0 8px;
+  text-align: right;
+  color: var(--vscode-editorLineNumber-foreground);
+  user-select: none;
+}
+
+.diff.side-by-side .number:nth-child(2) {
+  border-left: 1px solid var(--vscode-editorGroup-border, transparent);
+}
+
+.diff.side-by-side .number:nth-child(3) {
+  border-right: 1px solid var(--vscode-editorGroup-border, transparent);
+}
+
+.diff .row.changed .code,
+.diff .row.changed .number {
+  background: var(--vscode-diffEditor-unchangedRegionBackground, rgba(56, 132, 255, 0.14));
+  background: color-mix(in srgb, var(--vscode-editorInfo-foreground, #3794ff) 16%, transparent);
+}
+
+.diff .row.changed .inline {
+  background: color-mix(in srgb, var(--vscode-editorInfo-foreground, #3794ff) 34%, transparent);
+}
+
+.diff .row.added .code,
+.diff .row.added .number {
+  background: var(--vscode-diffEditor-insertedLineBackground, rgba(155, 185, 85, 0.2));
+}
+
+.diff .row.added .inline {
+  background: var(--vscode-diffEditor-insertedTextBackground, rgba(155, 185, 85, 0.35));
+}
+
+.diff .row.removed .code,
+.diff .row.removed .number {
+  background: var(--vscode-diffEditor-removedLineBackground, rgba(255, 0, 0, 0.2));
+}
+
+.diff .row.removed .inline {
+  background: var(--vscode-diffEditor-removedTextBackground, rgba(255, 0, 0, 0.35));
+}
+
+/* The side without a counterpart stays empty */
+.diff .row .code.filler {
+  background: none;
+}
+
+.changes-only {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 8px 0 6px;
+}
+
+.changes-only input {
+  margin: 0;
+  accent-color: var(--vscode-button-background);
+}
+
+/* Revisions */
+.table-wrapper {
+  flex: 2;
+  min-height: 80px;
+  overflow: auto;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+  outline: none;
+  user-select: none;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  padding: 4px 8px;
+  text-align: left;
+  font-weight: normal;
+  background: var(--vscode-editor-background);
+  border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+  border-right: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+}
+
+th:nth-child(1) {
+  width: 13%;
+}
+
+th:nth-child(2) {
+  width: 13%;
+}
+
+th:nth-child(3) {
+  width: 16%;
+}
+
+td {
+  padding: 3px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+tbody tr:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+tbody tr.selected {
+  background: var(--vscode-list-inactiveSelectionBackground);
+  color: var(--vscode-list-inactiveSelectionForeground);
+}
+
+.table-wrapper:focus tbody tr.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.message-label {
+  padding: 8px 0 4px;
+}
+
+.message {
+  box-sizing: border-box;
+  height: 4.5em;
+  flex: none;
+  padding: 4px 6px;
+  overflow: auto;
+  white-space: pre-wrap;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+  user-select: text;
+}
