@@ -55,7 +55,15 @@ jobs:
             exit 1
           fi
 
-      - name: Create the release
+      - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" ./*.vsix --title "Git4Code $GITHUB_REF_NAME" --notes-file release-notes.md
+        run: |
+          title="Git4Code $GITHUB_REF_NAME"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            # A release of the tag exists already (e.g. a re-run): replace its file, title and notes.
+            gh release upload "$GITHUB_REF_NAME" ./*.vsix --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file release-notes.md --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" ./*.vsix --title "$title" --notes-file release-notes.md
+          fi
