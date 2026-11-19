@@ -291,6 +291,19 @@ suite('Log: loader', () => {
     assert.ok(head.authorTime > 1_000_000_000);
   });
 
+  test('returns nothing for a branch filter on a branch the repository does not have', async () => {
+    assert.deepStrictEqual(await loadCommits(source, { ...EMPTY_FILTERS, branch: 'refs/heads/missing' }, 0, 10), {
+      commits: [],
+    });
+  });
+
+  test('stops loading when the signal aborts', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(loadCommits(source, EMPTY_FILTERS, 0, 10, controller.signal));
+    await assert.rejects(loadContainingBranches(source, first, controller.signal));
+  });
+
   test('loads the log in pages', async () => {
     const page1 = await loadCommits(source, EMPTY_FILTERS, 0, 2);
     assert.strictEqual(page1.commits.length, 2);

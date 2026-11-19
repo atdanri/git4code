@@ -51,6 +51,18 @@ export async function pickRepository(api: API, title: string): Promise<Repositor
   return picked?.repository;
 }
 
+/**
+ * Identifies a repository. vscode.git hands out a new wrapper object on every access (`repositories`,
+ * `getRepository`, the open and close events), so repositories must never be compared or keyed by object identity.
+ */
+export function repositoryKey(repository: Repository): string {
+  return repository.rootUri.toString();
+}
+
+export function sameRepository(a: Repository | null | undefined, b: Repository | null | undefined): boolean {
+  return !!a && !!b && repositoryKey(a) === repositoryKey(b);
+}
+
 /** Where own git calls for the repository run. */
 export function gitSource(api: API, repository: Repository): GitSource {
   return { gitPath: api.git.path, root: repository.rootUri.fsPath };

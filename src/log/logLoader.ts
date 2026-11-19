@@ -110,21 +110,27 @@ export async function loadCommits(
   filters: LogFilters,
   skip: number,
   limit: number,
+  signal?: AbortSignal,
 ): Promise<LogPage> {
-  // A repository without commits has no HEAD; git log would fail.
-  if (!(await resolveCommit(source, 'HEAD'))) {
-    return { commits: [] };
-  }
   const common = ['log', `--format=${COMMIT_FORMAT}`, '--decorate=full'];
   const order = filters.topoOrder ? '--topo-order' : '--date-order';
-  // One commit more than asked for tells whether there is another page.
-  const output = await runGit(source, [
-    ...common,
-    order,
-    `--skip=${skip}`,
-    `--max-count=${limit + 1}`,
-    ...filterArgs(filters),
-  ]);
+  let output: string;
+  try {
+    // One commit more than asked for tells whether there is another page.
+    output = await runGit(
+      source,
+      [...common, order, `--skip=${skip}`, `--max-count=${limit + 1}`, ...filterArgs(filters)],
+      { signal },
+    );
+  } catch (error) {
+    // git log fails in a repository without commits (no HEAD) and for a branch filter on a branch this repository
+    // does not have; both mean an empty log. Checked only after a failure, which spares every page a git process.
+    const start = filters.branch === '' ? 'HEAD' : filters.branch;
+    if (!signal?.aborted && !(await resolveCommit(source, start))) {
+      return { commits: [] };
+    }
+    throw error;
+  }
   let commits = parseCommits(output, source.root);
   const next = commits.length > limit ? skip + limit : undefined;
   commits = commits.slice(0, limit);
@@ -132,7 +138,7 @@ export async function loadCommits(
   if (skip === 0 && /^[0-9a-f]{7,40}$/i.test(filters.text)) {
     const hash = await resolveCommit(source, filters.text);
     if (hash && !commits.some((commit) => commit.hash === hash)) {
-      const single = await runGit(source, [...common, '--no-walk', hash]);
+      const single = await runGit(source, [...common, '--no-walk', hash], { signal });
       commits = [...parseCommits(single, source.root), ...commits];
     }
   }
@@ -274,18 +280,12 @@ export function parseNameStatus(output: string): CommitFile[] {
   return files;
 }
 
-async function commitFiles(source: GitSource, hash: string): Promise<CommitFile[]> {
-  const output = await runGit(source, [
-    'diff-tree',
-    '--no-commit-id',
-    '-r',
-    '-M',
-    '--root',
-    '--name-status',
-    '-z',
-    '--diff-merges=first-parent',
-    hash,
-  ]);
+async function commitFiles(source: GitSource, hash: string, signal?: AbortSignal): Promise<CommitFile[]> {
+  const output = await runGit(
+    source,
+    ['diff-tree', '--no-commit-id', '-r', '-M', '--root', '--name-status', '-z', '--diff-merges=first-parent', hash],
+    { signal },
+  );
   return parseNameStatus(output);
 }
 
@@ -339,10 +339,10 @@ export function combineChanges(earlier: CommitFile | undefined, later: CommitFil
 }
 
 /** Message, author, committer and the files a commit changed against its first parent. */
-export async function loadCommitDetails(source: GitSource, hash: string): Promise<CommitDetails> {
+export async function loadCommitDetails(source: GitSource, hash: string, signal?: AbortSignal): Promise<CommitDetails> {
   const [info, files] = await Promise.all([
-    runGit(source, ['show', '--no-patch', '--format=%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B', hash]),
-    commitFiles(source, hash),
+    runGit(source, ['show', '--no-patch', '--format=%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B', hash], { signal }),
+    commitFiles(source, hash, signal),
   ]);
   const [
     author = '',
@@ -370,8 +370,8 @@ export async function loadCommitDetails(source: GitSource, hash: string): Promis
  * Commits of `branch` whose change is already in the current branch under another hash
  * (cherry-picked or rebased), as `git cherry` reports them.
  */
-export async function cherryPickedCommits(source: GitSource, branch: string): Promise<string[]> {
-  const output = await runGit(source, ['cherry', 'HEAD', branch]);
+export async function cherryPickedCommits(source: GitSource, branch: string, signal?: AbortSignal): Promise<string[]> {
+  const output = await runGit(source, ['cherry', 'HEAD', branch], { signal });
   return output.split('\n').flatMap((line) => (line.startsWith('- ') ? [line.slice(2).trim()] : []));
 }
 
@@ -403,8 +403,8 @@ export async function listTree(source: GitSource, hash: string, directory: strin
 }
 
 /** Short names of the local and remote branches that contain the commit. */
-export async function loadContainingBranches(source: GitSource, hash: string): Promise<string[]> {
-  const output = await runGit(source, ['branch', '--all', '--contains', hash, '--format=%(refname)']);
+export async function loadContainingBranches(source: GitSource, hash: string, signal?: AbortSignal): Promise<string[]> {
+  const output = await runGit(source, ['branch', '--all', '--contains', hash, '--format=%(refname)'], { signal });
   return output.split('\n').flatMap((line) => {
     const ref = parseRefName(line.trim());
     return ref && !ref.name.endsWith('/HEAD') ? [ref.name] : [];

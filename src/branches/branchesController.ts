@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { GitSource } from '../git/exec';
-import { currentRepository, gitSource, pickRepository } from '../git/gitApi';
+import { currentRepository, gitSource, pickRepository, repositoryKey } from '../git/gitApi';
 import { commitsInRange } from '../git/operations';
 import { refNames, validateBranchName, validateTagName } from '../git/refNames';
 import { emptyRevisionUri, revisionUri } from '../git/revisionUri';
@@ -62,7 +62,7 @@ export class BranchesController implements vscode.Disposable {
     vscode.StatusBarAlignment.Left,
     0,
   );
-  private readonly repositoryListeners = new Map<Repository, vscode.Disposable>();
+  private readonly repositoryListeners = new Map<string, vscode.Disposable>();
   private readonly disposables: vscode.Disposable[];
 
   /** `openPushDialog` opens the Push dialog for the current branch of a repository. */
@@ -73,8 +73,9 @@ export class BranchesController implements vscode.Disposable {
     this.statusBarItem.name = BranchStrings.widgetName;
     this.statusBarItem.command = 'git4code.branches';
     const watch = (repository: Repository): void => {
+      this.repositoryListeners.get(repositoryKey(repository))?.dispose();
       this.repositoryListeners.set(
-        repository,
+        repositoryKey(repository),
         repository.state.onDidChange(() => {
           this.updateWidget();
         }),
@@ -88,8 +89,9 @@ export class BranchesController implements vscode.Disposable {
         this.updateWidget();
       }),
       api.onDidCloseRepository((repository) => {
-        this.repositoryListeners.get(repository)?.dispose();
-        this.repositoryListeners.delete(repository);
+        // The event hands out another object for the repository than the open event did.
+        this.repositoryListeners.get(repositoryKey(repository))?.dispose();
+        this.repositoryListeners.delete(repositoryKey(repository));
         this.updateWidget();
       }),
       vscode.window.onDidChangeActiveTextEditor(() => {

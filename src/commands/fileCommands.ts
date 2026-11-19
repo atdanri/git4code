@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { repositoryKey } from '../git/gitApi';
 import { Strings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
@@ -50,11 +51,14 @@ export function targetUris(clicked: unknown, selected?: unknown): vscode.Uri[] {
 
 /** Git.Add: schedules the files and folders for addition (stages them). */
 export async function addFiles(api: API, uris: readonly vscode.Uri[]): Promise<void> {
-  const byRepository = new Map<Repository, string[]>();
+  // Keyed by root: getRepository hands out a new object on every call, and one `git add` per repository is enough.
+  const byRepository = new Map<string, { repository: Repository; paths: string[] }>();
   for (const uri of uris) {
     const repository = uri.scheme === 'file' ? api.getRepository(uri) : null;
     if (repository) {
-      byRepository.set(repository, [...(byRepository.get(repository) ?? []), uri.fsPath]);
+      const entry = byRepository.get(repositoryKey(repository)) ?? { repository, paths: [] };
+      entry.paths.push(uri.fsPath);
+      byRepository.set(repositoryKey(repository), entry);
     }
   }
   if (byRepository.size === 0) {
@@ -62,7 +66,7 @@ export async function addFiles(api: API, uris: readonly vscode.Uri[]): Promise<v
     return;
   }
   try {
-    for (const [repository, paths] of byRepository) {
+    for (const { repository, paths } of byRepository.values()) {
       await repository.add(paths);
     }
   } catch (error) {

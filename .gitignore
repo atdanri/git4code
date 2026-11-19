@@ -3,6 +3,8 @@ dist/
 out/
 .vscode-test/
 *.vsix
+.claude/
+.kiro/
 
 # Reference material (screenshots, sources of the original, internal notes); not part of the extension
 context/

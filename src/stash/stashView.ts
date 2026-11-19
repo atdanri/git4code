@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { GitSource } from '../git/exec';
-import { gitSource } from '../git/gitApi';
+import { gitSource, repositoryKey } from '../git/gitApi';
 import { validateBranchName } from '../git/refNames';
 import { emptyRevisionUri, revisionUri } from '../git/revisionUri';
 import { OperationStrings, StashStrings } from '../strings';
@@ -44,14 +44,15 @@ export class StashView implements vscode.TreeDataProvider<Node>, vscode.Disposab
 
   private readonly changed = new vscode.EventEmitter<undefined>();
   readonly onDidChangeTreeData = this.changed.event;
-  private readonly repositoryListeners = new Map<Repository, vscode.Disposable>();
+  private readonly repositoryListeners = new Map<string, vscode.Disposable>();
   private readonly disposables: vscode.Disposable[];
   private refreshTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly api: API) {
     const watch = (repository: Repository): void => {
+      this.repositoryListeners.get(repositoryKey(repository))?.dispose();
       this.repositoryListeners.set(
-        repository,
+        repositoryKey(repository),
         repository.state.onDidChange(() => {
           this.scheduleRefresh();
         }),
@@ -66,8 +67,9 @@ export class StashView implements vscode.TreeDataProvider<Node>, vscode.Disposab
         this.scheduleRefresh();
       }),
       api.onDidCloseRepository((repository) => {
-        this.repositoryListeners.get(repository)?.dispose();
-        this.repositoryListeners.delete(repository);
+        // The event hands out another object for the repository than the open event did.
+        this.repositoryListeners.get(repositoryKey(repository))?.dispose();
+        this.repositoryListeners.delete(repositoryKey(repository));
         this.scheduleRefresh();
       }),
     ];

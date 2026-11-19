@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { GitSource } from '../git/exec';
-import { gitSource } from '../git/gitApi';
+import { gitSource, sameRepository } from '../git/gitApi';
 import { revisionUri } from '../git/revisionUri';
 import { isHash, shortHash } from '../shared/hash';
 import {
@@ -58,6 +58,13 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   /** State of the refs the webview has been told about. */
   private signature: string | undefined;
   private ready = false;
+  /** user.name of the first repository, for the user filter "me". */
+  private me: Promise<string> | undefined;
+  private initQueue: Promise<void> = Promise.resolve();
+  /** The git processes of the newest load and of the details of the selected commit; superseded ones are stopped. */
+  private loadAbort: AbortController | undefined;
+  private loadRequest: number | undefined;
+  private detailsAbort: AbortController | undefined;
   /** Message for the webview as soon as it is ready. */
   private pending: LogToWebview | undefined;
   private changeTimer: NodeJS.Timeout | undefined;
@@ -78,16 +85,24 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     this.disposables.push(
       api.onDidOpenRepository(() => {
         if (this.allRepositories) {
-          void this.postInit();
+          // vscode.git opens the repositories of a workspace one after the other: one reload for all of them.
+          this.setRepositories(api.repositories);
+          this.scheduleCheck();
         }
       }),
       api.onDidCloseRepository((repository) => {
-        if (this.repositories.includes(repository)) {
-          this.setRepositories(this.repositories.filter((other) => other !== repository));
-          void this.postInit();
+        if (this.repositories.some((shown) => sameRepository(shown, repository))) {
+          this.setRepositories(this.repositories.filter((other) => !sameRepository(other, repository)));
+          this.scheduleCheck();
         }
       }),
     );
+  }
+
+  /** Checks for changes once a burst of events is over. */
+  private scheduleCheck(): void {
+    clearTimeout(this.changeTimer);
+    this.changeTimer = setTimeout(() => void this.checkForChanges(), 300);
   }
 
   /** The repositories this log is limited to; undefined: all repositories of the workspace. */
@@ -227,7 +242,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
    */
   private async reveal(file: vscode.Uri | undefined, message: LogToWebview): Promise<void> {
     const repository = file && this.api.getRepository(file);
-    if (repository && !this.repositories.includes(repository)) {
+    if (repository && !this.repositories.some((shown) => sameRepository(shown, repository))) {
       this.useRepositories(undefined);
       if (this.ready) {
         await this.postInit();
@@ -244,7 +259,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   private setRepositories(repositories: readonly Repository[]): void {
     if (
       repositories.length === this.repositories.length &&
-      repositories.every((r, index) => r === this.repositories[index])
+      repositories.every((r, index) => sameRepository(r, this.repositories[index]))
     ) {
       return;
     }
@@ -253,11 +268,11 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     }
     this.repositories = [...repositories];
     this.signature = undefined;
+    this.me = undefined;
     this.repositoryListeners = repositories.map((repository) =>
+      // State events also fire for every changed file; one check per burst is enough.
       repository.state.onDidChange(() => {
-        // State events also fire for every changed file; one check per burst is enough.
-        clearTimeout(this.changeTimer);
-        this.changeTimer = setTimeout(() => void this.checkForChanges(), 300);
+        this.scheduleCheck();
       }),
     );
   }
@@ -289,27 +304,48 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     }
   }
 
-  private async postInit(onlyIfChanged = false): Promise<void> {
+  /**
+   * Tells the webview the repositories and refs, upon which it reloads its commits. Calls run one after the other,
+   * so that a check that overlaps a full init sees its result and does not reload a second time.
+   */
+  private postInit(onlyIfChanged = false): Promise<void> {
+    const run = this.initQueue.then(() => this.sendInit(onlyIfChanged));
+    this.initQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async sendInit(onlyIfChanged: boolean): Promise<void> {
     if (this.allRepositories) {
       this.setRepositories(this.api.repositories);
     }
     const repositories = this.repositories;
+    if (!onlyIfChanged) {
+      // An explicit refresh also picks up a changed user.name.
+      this.me = undefined;
+    }
+    // Fails if user.name is not set. Runs alongside the refs instead of after them.
+    const me = (this.me ??=
+      repositories[0]?.getConfig('user.name').then(
+        (name) => name.trim(),
+        () => '',
+      ) ?? Promise.resolve(''));
     try {
       const loaded = await Promise.all(
         repositories.map(async (repository) => ({ repository, ...(await loadRefs(this.sourceOf(repository))) })),
       );
       const state = loaded
-        .map(
-          ({ repository, signature }) =>
-            `${repository.rootUri.fsPath}\n${repository.state.HEAD?.commit ?? ''}\n${signature}`,
-        )
+        .map(({ repository, signature }) => {
+          // The refs show where a checked out branch points; only a detached HEAD needs its commit on top.
+          // vscode.git fills in HEAD only after a while: with a branch, that must not count as a change.
+          const head = repository.state.HEAD;
+          const detached = head && head.name === undefined ? (head.commit ?? '') : '';
+          return `${repository.rootUri.fsPath}\n${detached}\n${signature}`;
+        })
         .join('\n\n');
       if (onlyIfChanged && state === this.signature) {
         return;
       }
       this.signature = state;
-      // Fails if user.name is not set.
-      const me = (await repositories[0]?.getConfig('user.name').catch(() => '')) ?? '';
       this.post({
         type: 'init',
         init: {
@@ -317,7 +353,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
             root: repository.rootUri.fsPath,
             name: path.basename(repository.rootUri.fsPath),
           })),
-          me: me.trim(),
+          me: await me,
           refs: mergeRefs(loaded.map(({ refs }) => refs)),
         },
       });
@@ -392,6 +428,13 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
 
   /** One page of the log over the shown repositories, merged by date. */
   private async load(request: number, filters: LogFilters, cursor: LogCursor | undefined): Promise<void> {
+    // The webview drops the answers to older loads; their git processes need not run to the end either.
+    if (request !== this.loadRequest || !this.loadAbort) {
+      this.loadAbort?.abort();
+      this.loadAbort = new AbortController();
+      this.loadRequest = request;
+    }
+    const signal = this.loadAbort.signal;
     try {
       if (filters.branch !== '' && filters.branch !== 'HEAD' && !filters.branch.startsWith('refs/')) {
         throw new Error(`Invalid branch filter: ${filters.branch}`);
@@ -404,32 +447,38 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         sources
           // A repository that is missing in the cursor has been shown completely.
           .filter((source) => !cursor || source.root in cursor)
-          .map((source) => this.loadPage(source, filters, cursor?.[source.root] ?? 0)),
+          .map((source) => this.loadPage(source, filters, cursor?.[source.root] ?? 0, signal)),
       );
       this.post({ type: 'commits', request, first: cursor === undefined, ...mergeRepositoryPages(pages) });
       // Git.Log.HighlightCherryPickedCommits: only meaningful for the log of another branch.
       const highlight = vscode.workspace.getConfiguration('git4code.log').get<boolean>('highlightCherryPicked', false);
       if (highlight && !cursor && filters.branch.startsWith('refs/')) {
         const picked = await Promise.all(
-          sources.map((source) => cherryPickedCommits(source, filters.branch).catch(() => [] as string[])),
+          sources.map((source) => cherryPickedCommits(source, filters.branch, signal).catch(() => [] as string[])),
         );
-        this.post({ type: 'cherryPicked', request, hashes: picked.flat() });
+        if (!signal.aborted) {
+          this.post({ type: 'cherryPicked', request, hashes: picked.flat() });
+        }
       }
     } catch (error) {
-      this.post({ type: 'error', request, message: `${Strings.logLoadFailed}: ${errorText(error)}` });
+      if (!signal.aborted) {
+        this.post({ type: 'error', request, message: `${Strings.logLoadFailed}: ${errorText(error)}` });
+      }
     }
   }
 
   /** The page of one repository; empty if the filters leave nothing of it. */
-  private async loadPage(source: GitSource, filters: LogFilters, skip: number): Promise<RepositoryPage> {
+  private async loadPage(
+    source: GitSource,
+    filters: LogFilters,
+    skip: number,
+    signal: AbortSignal,
+  ): Promise<RepositoryPage> {
     const paths = repositoryPaths(source.root, filters.paths);
-    // Not every repository has the branch the log is filtered by.
-    const hasBranch =
-      !filters.branch.startsWith('refs/') || (await resolveCommit(source, filters.branch)) !== undefined;
-    if (!paths || !hasBranch) {
+    if (!paths) {
       return { root: source.root, skip, commits: [] };
     }
-    const page = await loadCommits(source, { ...filters, paths }, Math.max(0, skip), LOG_PAGE_SIZE);
+    const page = await loadCommits(source, { ...filters, paths }, Math.max(0, skip), LOG_PAGE_SIZE, signal);
     return { root: source.root, skip, ...page };
   }
 
@@ -438,11 +487,20 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     if (!source || !isHash(hash)) {
       return;
     }
+    // Only the details of the commit selected last are shown. `branch --contains` can take seconds in a repository
+    // with many branches and no commit-graph; while the selection moves on, such processes would pile up.
+    this.detailsAbort?.abort();
+    const controller = new AbortController();
+    this.detailsAbort = controller;
+    const { signal } = controller;
     try {
-      this.post({ type: 'details', details: await loadCommitDetails(source, hash) });
-      this.post({ type: 'containingBranches', hash, branches: await loadContainingBranches(source, hash) });
+      this.post({ type: 'details', details: await loadCommitDetails(source, hash, signal) });
+      const branches = await loadContainingBranches(source, hash, signal);
+      this.post({ type: 'containingBranches', hash, branches });
     } catch (error) {
-      this.post({ type: 'error', message: errorText(error) });
+      if (!signal.aborted) {
+        this.post({ type: 'error', message: errorText(error) });
+      }
     }
   }
 

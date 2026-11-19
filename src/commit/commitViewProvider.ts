@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { currentRepository } from '../git/gitApi';
+import { currentRepository, repositoryKey } from '../git/gitApi';
 import { revisionUri } from '../git/revisionUri';
 import type { ChangeItem, FromWebview, ToWebview } from '../shared/commitProtocol';
 import { deleteConfirmation, filesCommitted, moreFiles, rollbackConfirmation, Strings } from '../strings';
@@ -23,7 +23,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
 
   private view: vscode.WebviewView | undefined;
   private items = new Map<string, ChangeItem>();
-  private readonly repositoryListeners = new Map<Repository, vscode.Disposable>();
+  private readonly repositoryListeners = new Map<string, vscode.Disposable>();
   private readonly disposables: vscode.Disposable[] = [];
   private updateTimer: NodeJS.Timeout | undefined;
   /** Changes to include once the view shows its state: all of them, or the ones with these ids. */
@@ -48,8 +48,9 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         this.scheduleUpdate();
       }),
       api.onDidCloseRepository((repository) => {
-        this.repositoryListeners.get(repository)?.dispose();
-        this.repositoryListeners.delete(repository);
+        // The event hands out another object for the repository than the open event did.
+        this.repositoryListeners.get(repositoryKey(repository))?.dispose();
+        this.repositoryListeners.delete(repositoryKey(repository));
         this.scheduleUpdate();
       }),
     );
@@ -302,8 +303,9 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   }
 
   private watch(repository: Repository): void {
+    this.repositoryListeners.get(repositoryKey(repository))?.dispose();
     this.repositoryListeners.set(
-      repository,
+      repositoryKey(repository),
       repository.state.onDidChange(() => {
         this.scheduleUpdate();
       }),
