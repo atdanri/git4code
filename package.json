@@ -2,7 +2,7 @@
   "name": "git4code",
   "displayName": "Git4Code",
   "description": "Git tool windows for VS Code: commit view with checkboxes, log with graph and filters, file and selection history, annotate, branches popup.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "git4code",
   "private": true,
   "license": "Apache-2.0",
