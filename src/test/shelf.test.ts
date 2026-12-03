@@ -183,6 +183,90 @@ suite('Shelf', () => {
     assert.strictEqual((await listShelves(shelfDirectory)).length, 1);
   });
 
+  test('never takes a stash it did not create', async () => {
+    // A submodule whose pointer changed: git stash has nothing to save for it.
+    const sub = file('sub');
+    await fs.mkdir(sub);
+    const subGit = (...args: string[]): Promise<string> => execGit(gitPath, args, { cwd: sub });
+    await subGit('init', '-q', '-b', 'main');
+    await subGit('config', 'user.name', 'Test');
+    await subGit('config', 'user.email', 'test@example.com');
+    await subGit('config', 'commit.gpgsign', 'false');
+    await fs.writeFile(path.join(sub, 's.txt'), 's\n');
+    await subGit('add', '-A');
+    await subGit('commit', '-q', '-m', 's1');
+    await git('add', 'sub');
+    await git('commit', '-q', '-m', 'add sub');
+    await fs.writeFile(path.join(sub, 's.txt'), 's2\n');
+    await subGit('commit', '-q', '-am', 's2');
+    // An unrelated stash of the user.
+    await fs.writeFile(file('b.txt'), 'users stash\n');
+    await git('stash', 'push', '-q', '-m', 'mine');
+    const userStash = (await git('rev-parse', 'refs/stash')).trim();
+
+    await assert.rejects(shelveChanges(source, shelfDirectory, 'only the submodule'), NothingToShelveError);
+    assert.strictEqual((await git('rev-parse', 'refs/stash')).trim(), userStash);
+    assert.deepStrictEqual(await listShelves(shelfDirectory), []);
+
+    // Together with a file change, only the file goes into the shelf; the submodule change and the stash stay.
+    await fs.writeFile(file('a.txt'), 'a\nchanged\n');
+    const shelf = await shelveChanges(source, shelfDirectory, 'file and submodule');
+    assert.deepStrictEqual(
+      shelf.files.map((f) => f.path),
+      ['a.txt'],
+    );
+    assert.deepStrictEqual(await status(), [' M sub']);
+    assert.strictEqual((await git('rev-parse', 'refs/stash')).trim(), userStash);
+    assert.doesNotMatch(await fs.readFile(shelf.patch, 'utf8'), /sub/);
+  });
+
+  test('writes patches that apply whatever the diff settings are', async () => {
+    await git('config', 'diff.noprefix', 'true');
+    await git('config', 'diff.mnemonicPrefix', 'true');
+    await git('config', 'diff.upper.textconv', 'sed s/a/A/');
+    await fs.writeFile(file('.gitattributes'), '*.txt diff=upper\n');
+    await git('add', '.gitattributes');
+    await git('commit', '-q', '-m', 'attributes');
+    await change();
+    const shelf = await shelveChanges(source, shelfDirectory, 'settings');
+    const patch = await fs.readFile(shelf.patch, 'utf8');
+    assert.match(patch, /^diff --git a\/a\.txt b\/a\.txt$/m);
+    assert.match(patch, /^\+changed$/m);
+    await unshelve(source, shelfDirectory, shelf);
+    assert.strictEqual(await fs.readFile(file('a.txt'), 'utf8'), 'a\nchanged\n');
+    assert.deepStrictEqual([...(await fs.readFile(file('bin.dat')))], [9, 8, 0, 255]);
+  });
+
+  test('a three-way apply leaves the index as a plain apply does', async () => {
+    const lines = (changed: Record<number, string>): string =>
+      Array.from({ length: 10 }, (_, i) => `${changed[i] ?? `line ${i}`}\n`).join('');
+    await fs.writeFile(file('a.txt'), lines({}));
+    await fs.writeFile(file('staged.txt'), 'staged\n');
+    await git('add', '-A');
+    await git('commit', '-q', '-m', 'lines');
+    await fs.writeFile(file('a.txt'), lines({ 2: 'shelved' }));
+    await fs.writeFile(file('new.txt'), 'new\n');
+    await git('add', 'new.txt');
+    const shelf = await shelveChanges(source, shelfDirectory, 'three-way');
+    // A change next to the shelved line: the plain apply fails, the three-way merge succeeds.
+    await fs.writeFile(file('a.txt'), lines({ 4: 'committed' }));
+    await git('commit', '-q', '-am', 'nearby');
+    await fs.writeFile(file('staged.txt'), 'staged change\n');
+    await git('add', 'staged.txt');
+
+    assert.strictEqual(await unshelve(source, shelfDirectory, shelf), 'applied');
+    assert.strictEqual(await fs.readFile(file('a.txt'), 'utf8'), lines({ 2: 'shelved', 4: 'committed' }));
+    assert.deepStrictEqual(await status(), [' M a.txt', '?? new.txt', 'M  staged.txt']);
+  });
+
+  test('shows binary and missing files of a shelf', async () => {
+    await change();
+    const shelf = await shelveChanges(source, shelfDirectory, 'binary');
+    assert.strictEqual(await shelvedFileContent(source, shelf, 'bin.dat'), undefined);
+    assert.strictEqual(await shelvedFileContent(source, shelf, 'not-there.txt'), '');
+    await assert.rejects(shelvedFileContent(source, { ...shelf, base: '0'.repeat(40) }, 'a.txt'));
+  });
+
   test('creates and applies a patch', async () => {
     await change();
     const patch = path.join(base, 'changes.patch');

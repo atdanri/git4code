@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import { runGit, type GitSource } from '../git/exec';
+import { loadFileHistory } from '../history/fileHistory';
 import {
   parseRefName,
   type CommitDetails,
@@ -12,8 +13,10 @@ import {
 } from '../shared/logProtocol';
 
 // %x00 between the fields and behind the last one; git adds a newline between commits.
-const COMMIT_FORMAT = ['%H', '%P', '%an', '%ae', '%at', '%D', '%s'].map((field) => `${field}%x00`).join('');
-const COMMIT_FIELDS = 7;
+const COMMIT_FORMAT = ['%H', '%P', '%an', '%ae', '%at', '%ct', '%D', '%s'].map((field) => `${field}%x00`).join('');
+const COMMIT_FIELDS = 8;
+/** Options of every log: the format above, full ref names, and messages in UTF-8 whatever their encoding (GitLogUtil). */
+const LOG_OUTPUT = [`--format=${COMMIT_FORMAT}`, '--decorate=full', '--encoding=UTF-8'];
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -39,8 +42,16 @@ function parseCommits(output: string, root: string): LogCommit[] {
   const fields = output.split('\0');
   const commits: LogCommit[] = [];
   for (let i = 0; i + COMMIT_FIELDS <= fields.length; i += COMMIT_FIELDS) {
-    const [hash = '', parents = '', author = '', authorEmail = '', time = '', decoration = '', subject = ''] =
-      fields.slice(i, i + COMMIT_FIELDS);
+    const [
+      hash = '',
+      parents = '',
+      author = '',
+      authorEmail = '',
+      time = '',
+      commitTime = '',
+      decoration = '',
+      subject = '',
+    ] = fields.slice(i, i + COMMIT_FIELDS);
     commits.push({
       root,
       hash: hash.trim(),
@@ -48,6 +59,7 @@ function parseCommits(output: string, root: string): LogCommit[] {
       author,
       authorEmail,
       authorTime: Number(time),
+      commitTime: Number(commitTime),
       subject,
       refs: parseDecoration(decoration),
     });
@@ -65,8 +77,14 @@ export async function resolveCommit(source: GitSource, revision: string): Promis
   }
 }
 
-function filterArgs(filters: LogFilters): string[] {
-  const args: string[] = [];
+/** Where the log starts: the branch of the filter, or all branches and tags. */
+function startArgs(filters: LogFilters): string[] {
+  return filters.branch === '' ? ['HEAD', '--branches', '--remotes', '--tags'] : [filters.branch];
+}
+
+/** The options that select commits by text, user and date, and the order of the commits. */
+function selectionArgs(filters: LogFilters): string[] {
+  const args: string[] = [filters.topoOrder ? '--topo-order' : '--date-order'];
   if (filters.text !== '') {
     args.push(`--grep=${filters.text}`);
   }
@@ -85,25 +103,53 @@ function filterArgs(filters: LogFilters): string[] {
   if (filters.until !== undefined) {
     args.push(`--until=${new Date(filters.until).toISOString()}`);
   }
-  args.push(...(filters.branch === '' ? ['HEAD', '--branches', '--remotes', '--tags'] : [filters.branch]));
-  if (filters.paths.length > 0) {
-    if (filters.follow && filters.paths.length === 1) {
-      args.push('--follow');
-    }
-    args.push('--', ...filters.paths);
-  }
   return args;
+}
+
+/**
+ * All options of a log with these filters. '--' always ends the revisions, so that a file named like a branch is not
+ * taken for one. With paths, history simplification would hide commits; like the original (GitLogProvider) the full
+ * history is shown, without the merges that do not matter for the paths.
+ */
+function filterArgs(filters: LogFilters): string[] {
+  const history = filters.paths.length > 0 ? ['--full-history', '--simplify-merges'] : [];
+  return [...selectionArgs(filters), ...history, ...startArgs(filters), '--', ...filters.paths];
+}
+
+/** File history across renames (GitFileHistory); every commit carries the path the file had there. */
+async function loadFollowedFile(
+  source: GitSource,
+  filters: LogFilters,
+  path: string,
+  skip: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<LogPage> {
+  const request = { starts: startArgs(filters), path, filters: selectionArgs(filters), output: LOG_OUTPUT };
+  const parse = (output: string): LogCommit[] => parseCommits(output, source.root);
+  const page = await loadFileHistory(source, request, parse, skip, limit, signal);
+  return {
+    commits: page.entries.map(({ item, path }) => ({ ...item, path })),
+    next: page.more ? skip + limit : undefined,
+  };
 }
 
 export interface LogPage {
   commits: LogCommit[];
   /** `skip` of the following page; undefined: the log ends here. */
   next?: number;
+  /**
+   * Number of commits at the start of `commits` that are not part of the paged log: the commit a hash in the text
+   * filter names. They do not count for `skip`.
+   */
+  pinned?: number;
 }
 
 /**
  * One page of the log (GitLogProvider): commits in date order, children before parents.
- * A text filter that is a commit hash also finds that commit, as in the original.
+ * A text filter that is a commit hash also finds that commit, as in the original; it is pinned to the start of the
+ * first page of a load (`first`).
+ * `filters.follow` with a single path loads the history of that file across renames.
  */
 export async function loadCommits(
   source: GitSource,
@@ -111,17 +157,23 @@ export async function loadCommits(
   skip: number,
   limit: number,
   signal?: AbortSignal,
+  first = skip === 0,
 ): Promise<LogPage> {
-  const common = ['log', `--format=${COMMIT_FORMAT}`, '--decorate=full'];
-  const order = filters.topoOrder ? '--topo-order' : '--date-order';
-  let output: string;
+  const [followed] = filters.paths;
+  let page: LogPage;
   try {
-    // One commit more than asked for tells whether there is another page.
-    output = await runGit(
-      source,
-      [...common, order, `--skip=${skip}`, `--max-count=${limit + 1}`, ...filterArgs(filters)],
-      { signal },
-    );
+    if (filters.follow && filters.paths.length === 1 && followed !== undefined) {
+      page = await loadFollowedFile(source, filters, followed, skip, limit, signal);
+    } else {
+      // One commit more than asked for tells whether there is another page.
+      const output = await runGit(
+        source,
+        ['log', ...LOG_OUTPUT, `--skip=${skip}`, `--max-count=${limit + 1}`, ...filterArgs(filters)],
+        { signal },
+      );
+      const commits = parseCommits(output, source.root);
+      page = { commits: commits.slice(0, limit), next: commits.length > limit ? skip + limit : undefined };
+    }
   } catch (error) {
     // git log fails in a repository without commits (no HEAD) and for a branch filter on a branch this repository
     // does not have; both mean an empty log. Checked only after a failure, which spares every page a git process.
@@ -131,18 +183,15 @@ export async function loadCommits(
     }
     throw error;
   }
-  let commits = parseCommits(output, source.root);
-  const next = commits.length > limit ? skip + limit : undefined;
-  commits = commits.slice(0, limit);
-
-  if (skip === 0 && /^[0-9a-f]{7,40}$/i.test(filters.text)) {
+  if (first && /^[0-9a-f]{7,40}$/i.test(filters.text)) {
     const hash = await resolveCommit(source, filters.text);
-    if (hash && !commits.some((commit) => commit.hash === hash)) {
-      const single = await runGit(source, [...common, '--no-walk', hash], { signal });
-      commits = [...parseCommits(single, source.root), ...commits];
+    if (hash && !page.commits.some((commit) => commit.hash === hash)) {
+      const output = await runGit(source, ['log', ...LOG_OUTPUT, '--no-walk', hash], { signal });
+      const single = parseCommits(output, source.root);
+      page = { ...page, commits: [...single, ...page.commits], pinned: single.length };
     }
   }
-  return { commits, next };
+  return page;
 }
 
 export interface RepositoryPage extends LogPage {
@@ -152,10 +201,10 @@ export interface RepositoryPage extends LogPage {
 }
 
 /**
- * Merges one page per repository into one list, newest commit first. Every repository keeps the order
- * of its own log, so that children still come before their parents. The list ends where a repository
- * that has further commits runs out of loaded ones: what follows could be older than those.
- * A commit that several repositories contain (working trees of one repository) is listed once.
+ * Merges one page per repository into one list, newest commit first by commit time (the order of the pages,
+ * --date-order). Every repository keeps the order of its own log, so that children still come before their parents.
+ * The list ends where a repository that has further commits runs out of loaded ones: what follows could be older than
+ * those. A commit that several repositories contain (working trees of one repository) is listed once.
  */
 export function mergeRepositoryPages(pages: readonly RepositoryPage[]): { commits: LogCommit[]; next?: LogCursor } {
   const position = pages.map(() => 0);
@@ -168,7 +217,7 @@ export function mergeRepositoryPages(pages: readonly RepositoryPage[]): { commit
       const commit = page.commits[position[index] ?? 0];
       if (!commit) {
         ranDry ||= page.next !== undefined;
-      } else if (!best || commit.authorTime > best.commit.authorTime) {
+      } else if (!best || commit.commitTime > best.commit.commitTime) {
         // With equal times the repository that comes first wins, which keeps the result stable.
         best = { page: index, commit };
       }
@@ -186,7 +235,8 @@ export function mergeRepositoryPages(pages: readonly RepositoryPage[]): { commit
   for (const [index, page] of pages.entries()) {
     const consumed = position[index] ?? 0;
     if (consumed < page.commits.length) {
-      next[page.root] = page.skip + consumed;
+      // Pinned commits come first; they are not part of what `skip` counts.
+      next[page.root] = page.skip + Math.max(0, consumed - (page.pinned ?? 0));
     } else if (page.next !== undefined) {
       next[page.root] = page.next;
     }
@@ -341,7 +391,11 @@ export function combineChanges(earlier: CommitFile | undefined, later: CommitFil
 /** Message, author, committer and the files a commit changed against its first parent. */
 export async function loadCommitDetails(source: GitSource, hash: string, signal?: AbortSignal): Promise<CommitDetails> {
   const [info, files] = await Promise.all([
-    runGit(source, ['show', '--no-patch', '--format=%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B', hash], { signal }),
+    runGit(
+      source,
+      ['show', '--no-patch', '--encoding=UTF-8', '--format=%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B', hash],
+      { signal },
+    ),
     commitFiles(source, hash, signal),
   ]);
   const [

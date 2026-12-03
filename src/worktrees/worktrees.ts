@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { loadBranches } from '../branches/branchOperations';
 import { runGit, type GitSource } from '../git/exec';
-import { gitSource, pickRepository } from '../git/gitApi';
+import { gitSource, pickRepository, repositoryKey } from '../git/gitApi';
 import { validateBranchName } from '../git/refNames';
 import { BranchStrings, WorktreeStrings } from '../strings';
 import type { API, Repository } from '../typings/git';
@@ -100,25 +100,51 @@ export class WorktreesView implements vscode.TreeDataProvider<Node>, vscode.Disp
 
   private readonly changed = new vscode.EventEmitter<undefined>();
   readonly onDidChangeTreeData = this.changed.event;
+  private readonly repositoryListeners = new Map<string, vscode.Disposable>();
   private readonly disposables: vscode.Disposable[];
+  private refreshTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly api: API) {
+    // A branch checked out, a worktree added or removed on the command line: the repository state changes.
+    const watch = (repository: Repository): void => {
+      this.repositoryListeners.get(repositoryKey(repository))?.dispose();
+      this.repositoryListeners.set(
+        repositoryKey(repository),
+        repository.state.onDidChange(() => {
+          this.scheduleRefresh();
+        }),
+      );
+    };
+    api.repositories.forEach(watch);
     this.disposables = [
       this.changed,
       vscode.window.registerTreeDataProvider(WorktreesView.viewId, this),
-      api.onDidOpenRepository(() => {
-        this.refresh();
+      api.onDidOpenRepository((repository) => {
+        watch(repository);
+        this.scheduleRefresh();
       }),
-      api.onDidCloseRepository(() => {
-        this.refresh();
+      api.onDidCloseRepository((repository) => {
+        // The event hands out another object for the repository than the open event did.
+        this.repositoryListeners.get(repositoryKey(repository))?.dispose();
+        this.repositoryListeners.delete(repositoryKey(repository));
+        this.scheduleRefresh();
       }),
     ];
   }
 
   dispose(): void {
-    for (const disposable of this.disposables) {
+    clearTimeout(this.refreshTimer);
+    for (const disposable of [...this.repositoryListeners.values(), ...this.disposables]) {
       disposable.dispose();
     }
+  }
+
+  /** Repository events come in bursts; one refresh per burst is enough. */
+  private scheduleRefresh(): void {
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(() => {
+      this.refresh();
+    }, 300);
   }
 
   refresh(): void {
@@ -261,6 +287,8 @@ export class WorktreesView implements vscode.TreeDataProvider<Node>, vscode.Disp
         });
       }
     }
+    // The list is read again from git; the repository of the worktree may close as well.
+    await node.repository.status().catch(() => undefined);
     this.refresh();
   }
 

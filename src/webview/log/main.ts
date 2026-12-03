@@ -311,6 +311,8 @@ function commitRow(index: number, commit: LogCommit): HTMLElement {
     // In the order of the log, newest first.
     hashes,
     multiple: hashes.length > 1,
+    // Merge commits cannot be reverted (GitRevertAction).
+    merge: hashes.some((hash) => (commits[indexByHash.get(hash) ?? -1]?.parents.length ?? 0) > 1),
     preventDefaultContextMenuItems: true,
   });
   row.classList.toggle('selected', selected);

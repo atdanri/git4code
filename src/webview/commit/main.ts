@@ -244,9 +244,14 @@ function showError(text: string | undefined): void {
   errorLine.textContent = text ?? '';
 }
 
-function commit(push: boolean): void {
+/** The included changes that the view still shows. */
+function checkedIds(): string[] {
   const existing = new Set([...state.changes, ...state.unversioned].map((item) => item.id));
-  const ids = [...checked].filter((id) => existing.has(id));
+  return [...checked].filter((id) => existing.has(id));
+}
+
+function commit(push: boolean): void {
+  const ids = checkedIds();
   const message = messageInput.value.trim();
   const noFiles = ids.length === 0 && !amendInput.checked;
   if (noFiles || message === '') {
@@ -399,7 +404,7 @@ amendInput.addEventListener('change', () => {
   }
   showError(undefined);
   persist();
-  vscode.postMessage({ type: 'amend', enabled: amendInput.checked });
+  vscode.postMessage({ type: 'amend', enabled: amendInput.checked, ids: checkedIds() });
 });
 
 messageInput.addEventListener('input', () => {

@@ -37,6 +37,7 @@ suite('Log: several repositories', () => {
     author: 'Test',
     authorEmail: 'test@example.com',
     authorTime,
+    commitTime: authorTime,
     subject: hash,
     refs: [],
   });

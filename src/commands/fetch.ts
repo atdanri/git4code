@@ -4,7 +4,7 @@ import type { API } from '../typings/git';
 import { errorText } from '../util/ui';
 
 /**
- * Git.Fetch: fetches all remotes of all repositories
+ * Git.Fetch: fetches all remotes of all repositories, pruning deleted remote branches as the original does,
  * and reports the result in a notification.
  */
 export async function fetchAllRemotes(api: API): Promise<void> {
@@ -20,7 +20,9 @@ export async function fetchAllRemotes(api: API): Promise<void> {
 
   const failures: string[] = [];
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: Strings.fetching }, async () => {
-    const results = await Promise.allSettled(repositories.map((repository) => repository.fetch({ all: true })));
+    const results = await Promise.allSettled(
+      repositories.map((repository) => repository.fetch({ all: true, prune: true })),
+    );
     for (const result of results) {
       if (result.status === 'rejected') {
         failures.push(errorText(result.reason));

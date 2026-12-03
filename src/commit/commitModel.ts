@@ -1,5 +1,11 @@
 import * as path from 'node:path';
-import { changeId, type ChangeItem, type ChangeKind, type CommitViewState } from '../shared/commitProtocol';
+import {
+  changeId,
+  type ChangeItem,
+  type ChangeKind,
+  type CommitViewState,
+  unversionedId,
+} from '../shared/commitProtocol';
 import type { API, Change, Repository } from '../typings/git';
 
 /**
@@ -68,14 +74,21 @@ const RANK: Record<ChangeKind, number> = {
 /**
  * The original has no index in its commit dialog: one entry per file that differs from HEAD.
  * Staged and unstaged changes of the same file are merged into one entry.
+ * An untracked file is always listed as unversioned, also next to the index deletion of the same path
+ * (`git rm --cached`): the two are separate changes, as in the original.
  */
 export function mergeChanges(
   repo: string,
   raw: readonly RawChange[],
 ): Pick<CommitViewState, 'changes' | 'unversioned'> {
   const byPath = new Map<string, ChangeItem>();
+  const untracked = new Set<string>();
   for (const change of raw) {
     const kind = classify(change.status);
+    if (kind === 'unversioned') {
+      untracked.add(change.path);
+      continue;
+    }
     if (!kind) {
       continue;
     }
@@ -91,11 +104,24 @@ export function mergeChanges(
       kind,
     });
   }
-  const items = [...byPath.values()];
   return {
-    changes: items.filter((item) => item.kind !== 'unversioned'),
-    unversioned: items.filter((item) => item.kind === 'unversioned'),
+    changes: [...byPath.values()],
+    unversioned: [...untracked].map((file) => ({
+      id: byPath.has(file) ? unversionedId(repo, file) : changeId(repo, file),
+      repo,
+      path: file,
+      kind: 'unversioned',
+    })),
   };
+}
+
+/** The changes with the given ids, and how many of the ids no longer resolve. */
+export function resolveChanges(
+  known: ReadonlyMap<string, ChangeItem>,
+  ids: readonly string[],
+): { items: ChangeItem[]; missing: number } {
+  const items = ids.flatMap((id) => known.get(id) ?? []);
+  return { items, missing: ids.length - items.length };
 }
 
 function toRaw(root: string, change: Change): RawChange {

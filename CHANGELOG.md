@@ -2,6 +2,53 @@
 
 All notable changes of Git4Code. Each version is a Git tag `v<version>`; its VSIX file is attached to the GitHub release of that tag.
 
+## 0.2.0
+
+The git logic was reviewed against git4idea; the following changes come from that review.
+
+**Diffs**
+
+* Compare with Branch or Tag and the other diffs against a branch or `HEAD` showed the content from before a fetch or commit. VS Code keeps a loaded document by its URI, which contained the ref name; it now contains the commit hash.
+
+**Branches, fetch, update and push**
+
+* Checkout of a remote branch `origin/x` when a local `x` exists moves `x` to the remote state. If `x` has commits of its own, it offers Rebase onto Remote or Drop Local Commits; if `x` tracks another branch, it asks for a new name.
+* Smart Checkout is no longer offered when untracked files are in the way; they are listed in an error instead. Smart Checkout no longer stashes untracked files and restores the staged changes (`stash pop --index`).
+* Fetch prunes remote branches that were deleted on the server, from the Git menu as from the branches popup.
+* Update Project, Pull and Update share one routine: they refuse while a merge, rebase, cherry-pick or revert is in progress or files are unmerged, fetch the whole remote, skip a branch with nothing incoming, keep local changes and use the update method from `git4code.update.method` for the current branch as well.
+* Force Push uses a lease pinned to the remote commit the Push dialog showed, so commits fetched meanwhile are not overwritten. Tags go into the same push; upstream is set only for a new remote branch.
+* Push, delete of a remote branch and checkout use full ref names and `--`, so branches named like a tag or a path work. Deleting a remote branch that is already gone prunes the stale ref.
+* New Branch from a remote branch tracks it. Checkout Tag or Revision always gives a detached HEAD.
+* Rename Branch offers to unset the upstream. Branch names that clash with a remote branch or a branch directory are rejected. Rebase and Merge from the popup keep local changes.
+* Manage Remotes can rename a remote and fetches a remote after adding or editing it.
+* Deleting a local branch offers Restore and Delete Tracked Branch.
+* **Changed setting:** the patterns of `git4code.push.protectedBranches` are regular expressions, as in git4idea (`release/.*` instead of `release/*`).
+
+**Commit**
+
+* Committing the checked files works during a cherry-pick or revert. During a merge, staged changes of unchecked files are no longer committed. Unmerged files block the commit.
+* A file removed with `git rm --cached` is listed apart from its untracked copy, and committing the removal works.
+* Rollback of conflicts no longer stops halfway when a file does not exist in `HEAD`.
+* Amend takes the message from the repository of the checked changes. Commit messages are stored as UTF-8 regardless of `i18n.commitEncoding`.
+* Commit and Rollback refresh the status first and warn instead of committing fewer files when checked changes are gone.
+
+**Shelf, stash and worktrees**
+
+* Shelve no longer reads and drops an unrelated stash when git had nothing to stash (for example only a submodule change).
+* Shelf patches and Create Patch no longer depend on the user's diff settings (`diff.noprefix`, external diff, textconv); a shelf patch is checked before its stash is dropped.
+* Apply Patch with a three-way merge no longer leaves the changes staged.
+* Unstash offers Reinstate Index and conflict resolution. Stash actions check that the entry still is the one in the list.
+* Shelved binary and large files are shown correctly. The Worktrees view refreshes on repository changes.
+
+**Log, history and annotate**
+
+* File history follows renames like git4idea instead of `git log --follow`, so merges and history on side branches are no longer missing. Path filters use `--full-history --simplify-merges`.
+* The log no longer fails when a file is named like a revision (e.g. `HEAD`), and is no longer broken by `log.showSignature` or `log.follow` in the user's configuration.
+* With several repositories, paging no longer skips a commit and commits are merged by commit time.
+* Annotate handles files with a BOM or in another encoding, and refreshes after a commit, pull or checkout.
+* Commits on a protected remote branch cannot be edited or undone. Undo Commit refuses merge commits; Revert refuses them and is hidden for them.
+* Reword skips the commit hooks. Cherry-pick skips commits that became empty and adds `-x` for commits of a protected branch.
+
 ## 0.1.1
 
 * Log: loads faster and no longer reloads on every change of the working tree. The change detection compared repositories by object identity, but vscode.git hands out a new object on every access, so every status event, refresh and every time the view was shown again reloaded the whole log.

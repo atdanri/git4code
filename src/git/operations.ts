@@ -1,6 +1,8 @@
 /**
  * Git commands on a repository that several features share: ranges of commits, merge, reset, operations in progress.
  */
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import { runGit, type GitSource } from './exec';
 
 export interface CommitSummary {
@@ -43,14 +45,17 @@ export async function outgoingCommits(
   return commitsInRange(source, range, limit);
 }
 
-/** Whether a branch name matches one of the protected branch patterns (`*` stands for any characters). */
+/**
+ * Whether a branch name matches one of the protected branch patterns. As in GitSharedSettings, a pattern is a
+ * regular expression that has to match the whole name; an invalid pattern matches nothing.
+ */
 export function isProtectedBranch(branch: string, patterns: readonly string[]): boolean {
   return patterns.some((pattern) => {
-    const expression = pattern
-      .split('*')
-      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-      .join('.*');
-    return new RegExp(`^${expression}$`).test(branch);
+    try {
+      return new RegExp(`^(?:${pattern})$`).test(branch);
+    } catch {
+      return false;
+    }
   });
 }
 
@@ -90,4 +95,25 @@ export function isInProgress(source: GitSource, kind: Exclude<OperationKind, 're
     () => true,
     () => false,
   );
+}
+
+/** Whether a rebase is in progress: git keeps its state in rebase-merge or rebase-apply. */
+export async function isRebaseInProgress(source: GitSource): Promise<boolean> {
+  for (const name of ['rebase-merge', 'rebase-apply']) {
+    const gitPath = (await runGit(source, ['rev-parse', '--git-path', name])).trim();
+    if (
+      await fs.stat(path.resolve(source.root, gitPath)).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the index has unmerged paths (unresolved conflicts). */
+export async function hasUnmergedFiles(source: GitSource): Promise<boolean> {
+  return (await runGit(source, ['ls-files', '--unmerged'])).trim() !== '';
 }

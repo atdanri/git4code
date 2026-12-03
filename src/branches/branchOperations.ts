@@ -1,6 +1,10 @@
 import { runGit, type GitSource } from '../git/exec';
+import { runNetworkGit } from '../git/networkErrors';
+import { preserveLocalChanges } from '../git/preserveChanges';
 import { parseNameStatus } from '../log/logLoader';
 import { parseRefName, type CommitFile, type RefKind } from '../shared/logProtocol';
+import { BranchStrings } from '../strings';
+import type { Repository } from '../typings/git';
 
 export interface BranchInfo {
   kind: Exclude<RefKind, 'head'>;
@@ -89,54 +93,176 @@ export async function recentBranches(source: GitSource, limit: number): Promise<
   return names.slice(0, limit);
 }
 
-export async function renameBranch(source: GitSource, oldName: string, newName: string): Promise<void> {
+/** Renames a branch; with `unsetUpstream` the renamed branch stops tracking its remote branch. */
+export async function renameBranch(
+  source: GitSource,
+  oldName: string,
+  newName: string,
+  unsetUpstream = false,
+): Promise<void> {
   await runGit(source, ['branch', '-m', oldName, newName]);
+  if (unsetUpstream) {
+    await runGit(source, ['branch', '--unset-upstream', newName]).catch((error: unknown) => {
+      // A branch without upstream is no failure (NO_UPSTREAM_PATTERN in GitRenameBranchOperation).
+      if (!/has no upstream information/.test((error as { stderr?: string }).stderr ?? '')) {
+        throw error;
+      }
+    });
+  }
+}
+
+/** The output of a failed git command: stderr (also of errors of the Git API) and the message. */
+function errorOutput(error: unknown): string {
+  const { stderr } = error as { stderr?: unknown };
+  return `${typeof stderr === 'string' ? stderr : ''}\n${error instanceof Error ? error.message : String(error)}`;
+}
+
+/** What stopped a checkout: local changes, or untracked files that it would overwrite, with the files. */
+export interface CheckoutProblem {
+  kind: 'localChanges' | 'untracked';
+  files: string[];
+}
+
+/** Reads from a failed checkout whether files in the working tree are in the way (GitCheckoutOperation). */
+export function checkoutProblem(error: unknown): CheckoutProblem | undefined {
+  const lines = errorOutput(error).split(/\r?\n/);
+  const header = lines.findIndex((line) =>
+    /untracked working tree files would be (overwritten|removed)|local changes to the following files would be overwritten/.test(
+      line,
+    ),
+  );
+  if (header < 0) {
+    return undefined;
+  }
+  const files: string[] = [];
+  for (const line of lines.slice(header + 1)) {
+    if (!line.startsWith('\t')) {
+      break;
+    }
+    files.push(line.trim());
+  }
+  return { kind: /untracked/.test(lines[header] ?? '') ? 'untracked' : 'localChanges', files };
+}
+
+/** Checks out a local branch, or a tag or commit as a detached HEAD. `--` keeps a same-named path out of it. */
+export async function checkoutRef(
+  source: GitSource,
+  ref: string,
+  options: { force?: boolean; detach?: boolean } = {},
+): Promise<void> {
+  await runGit(source, [
+    'checkout',
+    ...(options.force ? ['-f'] : []),
+    ...(options.detach ? ['--detach'] : []),
+    ref,
+    '--',
+  ]);
 }
 
 /**
- * Checkout of a remote branch: creates the local branch that tracks it,
- * or checks out the local branch of that name if there is one. Returns the name of the local branch.
+ * Creates a branch at `startPoint` and checks it out (`checkout -b`); `reset` moves an existing branch there
+ * (`checkout -B`). A branch started from a remote branch tracks it.
  */
-export async function checkoutRemoteBranch(source: GitSource, remoteBranch: string, force = false): Promise<string> {
+export async function checkoutNewBranch(
+  source: GitSource,
+  name: string,
+  startPoint: string,
+  options: { reset?: boolean; force?: boolean } = {},
+): Promise<void> {
+  await runGit(source, [
+    'checkout',
+    ...(options.force ? ['-f'] : []),
+    options.reset ? '-B' : '-b',
+    name,
+    ...(startPoint.startsWith('refs/remotes/') ? ['--track'] : []),
+    startPoint,
+    '--',
+  ]);
+}
+
+/**
+ * How a remote branch is checked out (GitRemoteBranchCheckoutUtil, GitBranchCheckoutOperation):
+ * `create` a new local branch; `reset` the local branch of the same name to it (it has no own commits);
+ * `localHasCommits` if that branch has commits the remote branch lacks; `trackingConflict` if it tracks
+ * another branch, so that the user has to choose another name.
+ */
+export interface RemoteCheckoutPlan {
+  kind: 'create' | 'reset' | 'localHasCommits' | 'trackingConflict';
+  /** Name of the local branch: the remote branch without the remote. */
+  local: string;
+  /** Full name of the remote branch: `refs/remotes/origin/feature`. */
+  remoteRef: string;
+}
+
+export async function planRemoteCheckout(source: GitSource, remoteBranch: string): Promise<RemoteCheckoutPlan> {
   const local = remoteBranch.slice(remoteBranch.indexOf('/') + 1);
-  const exists = await runGit(source, ['rev-parse', '--verify', '--quiet', `refs/heads/${local}`]).then(
+  const remoteRef = `refs/remotes/${remoteBranch}`;
+  const localRef = `refs/heads/${local}`;
+  const exists = await runGit(source, ['rev-parse', '--verify', '--quiet', localRef]).then(
     () => true,
     () => false,
   );
-  const forceArgs = force ? ['-f'] : [];
-  if (exists) {
-    await runGit(source, ['checkout', ...forceArgs, local]);
-  } else {
-    await runGit(source, ['checkout', ...forceArgs, '-b', local, '--track', `refs/remotes/${remoteBranch}`]);
+  if (!exists) {
+    return { kind: 'create', local, remoteRef };
   }
-  return local;
-}
-
-/** Force Checkout: local changes that are in the way are overwritten. */
-export async function forceCheckout(source: GitSource, ref: string): Promise<void> {
-  await runGit(source, ['checkout', '-f', ref]);
+  const upstream = (await runGit(source, ['for-each-ref', '--format=%(upstream)', localRef])).trim();
+  if (upstream !== '' && upstream !== remoteRef) {
+    return { kind: 'trackingConflict', local, remoteRef };
+  }
+  const localOnly = Number((await runGit(source, ['rev-list', '--count', `${remoteRef}..${localRef}`])).trim());
+  return { kind: localOnly > 0 ? 'localHasCommits' : 'reset', local, remoteRef };
 }
 
 /** Smart Checkout: stashes the local changes, runs the checkout and restores the changes. */
-export async function smartCheckout(source: GitSource, checkout: () => Promise<unknown>): Promise<void> {
-  // With literal pathspecs, stash saves the untracked files but does not remove them.
-  const stash = (...args: string[]): Promise<string> => runGit(source, ['stash', ...args], { pathspecMagic: true });
-  const before = await stash('list');
-  await stash('push', '--include-untracked', '-m', 'Git4Code: Smart Checkout');
-  const stashed = (await stash('list')) !== before;
-  try {
-    await checkout();
-  } finally {
-    // After a failed checkout this puts the changes back where they were.
-    if (stashed) {
-      await stash('pop');
-    }
-  }
+export function smartCheckout(source: GitSource, checkout: () => Promise<unknown>): Promise<unknown> {
+  return preserveLocalChanges(source, BranchStrings.smartCheckout, checkout);
 }
 
-/** Checkout and Rebase onto Current: like `git rebase <current> <branch>`. */
+/**
+ * Checkout and Rebase onto Current: like `git rebase <onto> <branch>`. `onto` is `HEAD` from the popup;
+ * the local changes are saved meanwhile.
+ */
 export async function checkoutAndRebase(source: GitSource, branch: string, onto: string): Promise<void> {
-  await runGit(source, ['rebase', onto, branch]);
+  await preserveLocalChanges(source, BranchStrings.checkoutAndRebaseOnto(onto), () =>
+    runGit(source, ['rebase', onto, branch]),
+  );
+}
+
+/** The commit a branch points to and the remote branch it tracks (`origin/main`), before it is deleted. */
+export async function branchTip(source: GitSource, branch: string): Promise<{ hash: string; upstream: string }> {
+  const [hash = '', upstream = ''] = (
+    await runGit(source, ['for-each-ref', '--format=%(objectname)%00%(upstream:short)', `refs/heads/${branch}`])
+  )
+    .trim()
+    .split('\0');
+  return { hash, upstream };
+}
+
+/** Restores a deleted branch at the commit it pointed to. */
+export async function restoreBranch(source: GitSource, branch: string, hash: string): Promise<void> {
+  await runGit(source, ['branch', branch, hash]);
+}
+
+/**
+ * Deletes a branch on its remote (GitDeleteRemoteBranchOperation): pushes the deletion of the full ref
+ * through the Git API; if the branch is gone on the remote already, `git remote prune` removes the stale
+ * remote-tracking branch. `remoteBranch` is the short name: `origin/feature`.
+ */
+export async function deleteRemoteBranch(
+  repository: Pick<Repository, 'push'>,
+  source: GitSource,
+  remoteBranch: string,
+): Promise<void> {
+  const slash = remoteBranch.indexOf('/');
+  const remote = remoteBranch.slice(0, slash);
+  try {
+    await repository.push(remote, `:refs/heads/${remoteBranch.slice(slash + 1)}`);
+  } catch (error) {
+    if (!/remote ref does not exist/.test(errorOutput(error))) {
+      throw error;
+    }
+    await runNetworkGit(source, ['remote', 'prune', remote]);
+  }
 }
 
 /** Files that differ between a ref and the working tree. */

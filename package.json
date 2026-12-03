@@ -2,7 +2,7 @@
   "name": "git4code",
   "displayName": "Git4Code",
   "description": "Git tool windows for VS Code: commit view with checkboxes, log with graph and filters, file and selection history, annotate, branches popup.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "publisher": "git4code",
   "private": true,
   "license": "Apache-2.0",
@@ -931,7 +931,7 @@
         },
         {
           "command": "git4code.log.revert",
-          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit'",
+          "when": "webviewId =~ /^git4code\\.log(View|Tab)$/ && webviewSection == 'commit' && !merge",
           "group": "3_reset@2"
         },
         {

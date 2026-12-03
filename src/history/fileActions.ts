@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { runGit, type GitSource } from '../git/exec';
+import type { GitSource } from '../git/exec';
 import { revisionUri } from '../git/revisionUri';
 import { loadCommits, loadRefs } from '../log/logLoader';
 import { shortHash } from '../shared/hash';
@@ -40,29 +40,10 @@ function target(api: API, uri: vscode.Uri | undefined): FileTarget | undefined {
   };
 }
 
+/** The revisions of the file across renames (GitFileHistory); each commit carries the path the file had there. */
 function fileRevisions(file: FileTarget, limit: number): Promise<LogCommit[]> {
   const filters = { ...EMPTY_FILTERS, branch: 'HEAD', paths: [file.relativePath], follow: true };
   return loadCommits(file.source, filters, 0, limit).then((page) => page.commits);
-}
-
-/** The path the file had in a revision of its history: before a rename it differs from the current one. */
-async function pathInRevision(file: FileTarget, hash: string): Promise<string> {
-  const output = await runGit(file.source, [
-    'log',
-    '--follow',
-    '--format=%x00%H',
-    '--name-only',
-    'HEAD',
-    '--',
-    file.relativePath,
-  ]);
-  for (const entry of output.split('\0')) {
-    const [entryHash, ...paths] = entry.split('\n').filter((line) => line !== '');
-    if (entryHash === hash && paths[0] !== undefined) {
-      return paths[0];
-    }
-  }
-  return file.relativePath;
 }
 
 /** The file in a revision against the working tree; `revisionPath` is its path in that revision. */
@@ -108,6 +89,8 @@ export async function compareWithRevision(api: API, uri?: vscode.Uri): Promise<v
       label: commit.subject,
       description: `${shortHash(commit.hash)}  ${commit.author}  ${dateTimeFormat.format(commit.authorTime * 1000)}`,
       hash: commit.hash,
+      // Before a rename the file had another path.
+      path: commit.path ?? file.relativePath,
     }));
   });
   try {
@@ -121,8 +104,7 @@ export async function compareWithRevision(api: API, uri?: vscode.Uri): Promise<v
       cancel.token,
     );
     if (picked) {
-      const revisionPath = await pathInRevision(file, picked.hash);
-      await diffWithLocal(api, file, picked.hash, shortHash(picked.hash), revisionPath);
+      await diffWithLocal(api, file, picked.hash, shortHash(picked.hash), picked.path);
     }
   } catch (error) {
     void vscode.window.showErrorMessage(`${Strings.cannotLoadRevisions}: ${errorText(error)}`);

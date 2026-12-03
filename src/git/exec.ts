@@ -19,8 +19,8 @@ export interface GitExecOptions {
   signal?: AbortSignal;
   /** Upper bound for stdout in bytes. Callers must paginate instead of raising this. */
   maxBuffer?: number;
-  /** Written to stdin, e.g. a NUL-separated path list for --pathspec-from-file=-. */
-  input?: string;
+  /** Written to stdin, e.g. a NUL-separated path list for --pathspec-from-file=-, or the bytes of a file. */
+  input?: string | Uint8Array;
   /**
    * Lets git interpret pathspec magic instead of taking paths literally. Only for commands without
    * path arguments that break otherwise: `git stash --include-untracked` leaves the untracked files in place.
@@ -66,8 +66,19 @@ export function execGit(gitPath: string, args: readonly string[], options: GitEx
   return new Promise((resolve, reject) => {
     const child = execFile(
       gitPath,
-      // Stable, machine-readable output regardless of user config.
-      ['-c', 'core.quotepath=false', '-c', 'color.ui=false', ...args],
+      // Stable, machine-readable output regardless of user config. Signatures (log.showSignature) would end up
+      // between the fields of a log format; log.follow would turn a log of one path into `--follow` (GitHandler).
+      [
+        '-c',
+        'core.quotepath=false',
+        '-c',
+        'color.ui=false',
+        '-c',
+        'log.showSignature=false',
+        '-c',
+        'log.follow=false',
+        ...args,
+      ],
       {
         cwd: options.cwd,
         signal: options.signal,

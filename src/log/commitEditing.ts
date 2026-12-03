@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { runGit, type GitSource } from '../git/exec';
+import { isProtectedBranch } from '../git/operations';
 
 /**
  * Editing of commits of the current branch (Git.Reword.Commit, Git.Drop.Commits, Git.Interactive.Rebase):
@@ -72,6 +73,28 @@ export async function isPushed(source: GitSource, hash: string): Promise<boolean
 }
 
 /**
+ * A protected remote branch that contains the commit, e.g. `origin/main` (findProtectedRemoteBranch); undefined if
+ * there is none. The patterns name branches without their remote, as in the original.
+ */
+export async function protectedBranchContaining(
+  source: GitSource,
+  hash: string,
+  patterns: readonly string[],
+): Promise<string | undefined> {
+  if (patterns.length === 0) {
+    return undefined;
+  }
+  const output = await runGit(source, ['branch', '--remotes', '--contains', hash, '--format=%(refname:lstrip=2)']);
+  return output
+    .split('\n')
+    .map((name) => name.trim())
+    .find((name) => {
+      const branch = name.slice(name.indexOf('/') + 1);
+      return name.includes('/') && branch !== 'HEAD' && isProtectedBranch(branch, patterns);
+    });
+}
+
+/**
  * Runs the rebase with the given todo list. `reword` names the commit that gets the new `message`.
  * Local changes are stashed and restored by git (--autostash). After a conflict the rebase stays
  * in progress, to be continued or aborted by the user.
@@ -100,7 +123,7 @@ export async function runRebase(
         // Instead the commit is picked and amended with its message right away.
         const message = path.join(directory, `message-${index}`);
         await fs.writeFile(message, (entry.message ?? entry.subject).trimEnd() + '\n');
-        lines.push(`pick ${entry.hash}`, `exec git commit --amend --only -q -F ${shellQuote(message)}`);
+        lines.push(`pick ${entry.hash}`, `exec git commit --amend --only --no-verify -q -F ${shellQuote(message)}`);
       } else {
         lines.push(`${entry.action} ${entry.hash}`);
       }
@@ -124,12 +147,22 @@ export async function runRebase(
   }
 }
 
-/** Edit Commit Message: replaces the message of a commit of the current branch. */
+/**
+ * Edit Commit Message: replaces the message of a commit of the current branch. Like the original (GitRewordOperation)
+ * the hooks do not run: the changes of the commit stay as they are.
+ */
 export async function rewordCommit(source: GitSource, hash: string, message: string): Promise<void> {
   const head = (await runGit(source, ['rev-parse', 'HEAD'])).trim();
   if (head === hash) {
     // The last commit needs no rebase. --only without paths leaves staged changes out of the commit.
-    await runGit(source, ['commit', '--amend', '--only', '-m', message]);
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'git4code-reword-'));
+    try {
+      const file = path.join(directory, 'message');
+      await fs.writeFile(file, message);
+      await runGit(source, ['commit', '--amend', '-F', file, '--only', '--no-verify']);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
     return;
   }
   await runRebase(source, await rebaseRange(source, hash), { hash, message });

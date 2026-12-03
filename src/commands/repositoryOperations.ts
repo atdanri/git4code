@@ -1,12 +1,14 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { loadBranches, type BranchInfo } from '../branches/branchOperations';
+import { currentTrackedBranch, pickUpdateMethod, updateBranch } from '../branches/update';
 import { runGit, type GitSource } from '../git/exec';
+import { runNetworkGit } from '../git/networkErrors';
 import { gitSource, pickRepository } from '../git/gitApi';
 import { isInProgress, isShallow, mergeRef, resetHead, type OperationKind, type ResetMode } from '../git/operations';
-import { createStash, listStashes, stashBranch } from '../stash/stashOperations';
+import { createStash, dropStash, listStashes, stashBranch } from '../stash/stashOperations';
 import { resolveCommit } from '../log/logLoader';
-import { askStashBranchName } from '../stash/stashView';
+import { askStashBranchName, unstashEntry } from '../stash/stashView';
 import { OperationStrings, StashStrings, Strings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText, runOperation } from '../util/ui';
@@ -68,46 +70,53 @@ export class RepositoryOperations {
     }
   }
 
-  /** Vcs.UpdateProject: integrates the tracked branch into the current branch of every repository. */
+  /**
+   * Vcs.UpdateProject (GitUpdateProcess): updates the current branch of every repository from its tracked
+   * branch with the configured method. Repositories without a current or a tracked branch are skipped.
+   */
   async updateProject(): Promise<void> {
     if (this.api.repositories.length === 0) {
       void vscode.window.showWarningMessage(Strings.noRepository);
       return;
     }
-    // Git settings: update method. "ask" shows the Update Project dialog every time.
-    const method = vscode.workspace.getConfiguration('git4code.update').get<string>('method', 'ask');
-    const picked =
-      method === 'merge' || method === 'rebase'
-        ? { rebase: method === 'rebase' }
-        : await vscode.window.showQuickPick(
-            [
-              { label: OperationStrings.updateMerge, rebase: false },
-              { label: OperationStrings.updateRebase, rebase: true },
-            ],
-            { title: OperationStrings.updateProject },
-          );
-    if (!picked) {
+    const method = await pickUpdateMethod();
+    if (!method) {
       return;
     }
-    const skipped: string[] = [];
+    const noTrackedBranch: string[] = [];
+    const detached: string[] = [];
+    // The repositories that were checked for incoming commits, and those of them that had none.
+    const checked: string[] = [];
+    const upToDate: string[] = [];
     for (const repository of this.api.repositories) {
-      const upstream = repository.state.HEAD?.upstream;
-      if (!upstream) {
-        skipped.push(path.basename(repository.rootUri.fsPath));
-        continue;
-      }
-      const ref = `refs/remotes/${upstream.remote}/${upstream.name}`;
+      const source = this.source(repository);
+      const name = path.basename(repository.rootUri.fsPath);
       await runOperation(OperationStrings.updateProject, repository, async () => {
-        await repository.fetch(upstream.remote, upstream.name);
-        await (picked.rebase ? repository.rebase(ref) : repository.merge(ref));
+        const { branch, target } = await currentTrackedBranch(source);
+        if (!branch) {
+          detached.push(name);
+        } else if (!target) {
+          noTrackedBranch.push(name);
+        } else {
+          checked.push(name);
+          if (!(await updateBranch(repository, source, target, method, OperationStrings.updateProject))) {
+            upToDate.push(name);
+          }
+        }
       });
     }
-    if (skipped.length > 0) {
-      void vscode.window.showWarningMessage(OperationStrings.noTrackedBranch(skipped.join(', ')));
+    if (detached.length > 0) {
+      void vscode.window.showWarningMessage(OperationStrings.noCurrentBranch(detached.join(', ')));
+    }
+    if (noTrackedBranch.length > 0) {
+      void vscode.window.showWarningMessage(OperationStrings.noTrackedBranch(noTrackedBranch.join(', ')));
+    }
+    if (checked.length > 0 && upToDate.length === checked.length) {
+      void vscode.window.showInformationMessage(OperationStrings.nothingToUpdate);
     }
   }
 
-  /** Git.Pull: fetches a branch of a remote and merges it into the current branch, or rebases onto it. */
+  /** Git.Pull: fetches a remote and merges a branch of it into the current branch, or rebases onto it. */
   async pull(): Promise<void> {
     const repository = await pickRepository(this.api, OperationStrings.pull);
     if (!repository) {
@@ -132,30 +141,36 @@ export class RepositoryOperations {
     if (!branch) {
       return;
     }
-    const ref = `refs/remotes/${remote}/${branch}`;
     const source = this.source(repository);
     const mode = await vscode.window.showQuickPick(
       [
-        { label: OperationStrings.pullMerge, run: () => repository.merge(ref) },
-        { label: '--rebase', description: OperationStrings.pullRebase, run: () => repository.rebase(ref) },
+        { label: OperationStrings.pullMerge, integrate: 'merge' as const },
+        { label: '--rebase', description: OperationStrings.pullRebase, integrate: 'rebase' as const },
         {
           label: '--ff-only',
           description: OperationStrings.mergeFfOnly,
-          run: () => mergeRef(source, ref, ['--ff-only']),
+          integrate: (ref: string) => mergeRef(source, ref, ['--ff-only']),
         },
-        { label: '--no-ff', description: OperationStrings.mergeNoFf, run: () => mergeRef(source, ref, ['--no-ff']) },
+        {
+          label: '--no-ff',
+          description: OperationStrings.mergeNoFf,
+          integrate: (ref: string) => mergeRef(source, ref, ['--no-ff']),
+        },
         {
           label: '--squash',
           description: OperationStrings.mergeSquash,
-          run: () => mergeRef(source, ref, ['--squash']),
+          integrate: (ref: string) => mergeRef(source, ref, ['--squash']),
         },
       ],
       { title: `${OperationStrings.pull}: ${remote}/${branch}` },
     );
     if (mode) {
+      // The full ref name, so that a tag or local branch of the same name cannot be taken instead.
+      const target = { remote, ref: `refs/remotes/${remote}/${branch}` };
       await runOperation(OperationStrings.pull, repository, async () => {
-        await repository.fetch(remote, branch);
-        await mode.run();
+        if (!(await updateBranch(repository, source, target, mode.integrate, OperationStrings.pull))) {
+          void vscode.window.showInformationMessage(OperationStrings.nothingToUpdate);
+        }
       });
     }
   }
@@ -224,7 +239,8 @@ export class RepositoryOperations {
       return;
     }
     const source = this.source(repository);
-    await runOperation(OperationStrings.unshallow, repository, () => runGit(source, ['fetch', '--unshallow']));
+    // The Git API has no option for it; see runNetworkGit about credentials.
+    await runOperation(OperationStrings.unshallow, repository, () => runNetworkGit(source, ['fetch', '--unshallow']));
   }
 
   private async shallowRepository(): Promise<Repository | undefined> {
@@ -365,17 +381,26 @@ export class RepositoryOperations {
     if (!stash) {
       return;
     }
-    const { index } = stash.entry;
+    const source = this.source(repository);
+    // GitUnstashDialog: Pop or Apply, each with the "Reinstate index" option.
+    const unstash = (pop: boolean, reinstateIndex: boolean) => () =>
+      unstashEntry(source, stash.entry, { pop, reinstateIndex });
+    const reinstateIndex = {
+      description: OperationStrings.reinstateIndex,
+      detail: OperationStrings.reinstateIndexDescription,
+    };
     const action = await vscode.window.showQuickPick(
       [
-        { label: OperationStrings.popStash, run: () => repository.popStash(index) },
-        { label: OperationStrings.applyStash, run: () => repository.applyStash(index) },
+        { label: OperationStrings.popStash, run: unstash(true, false) },
+        { label: OperationStrings.popStash, ...reinstateIndex, run: unstash(true, true) },
+        { label: OperationStrings.applyStash, run: unstash(false, false) },
+        { label: OperationStrings.applyStash, ...reinstateIndex, run: unstash(false, true) },
         {
           label: `${StashStrings.unstashAsBranch}…`,
           run: async () => {
             const branch = await askStashBranchName();
             if (branch) {
-              await stashBranch(this.source(repository), index, branch);
+              await stashBranch(source, stash.entry, branch);
             }
           },
         },
@@ -388,7 +413,7 @@ export class RepositoryOperations {
               OperationStrings.dropStash,
             );
             if (answer === OperationStrings.dropStash) {
-              await repository.dropStash(index);
+              await dropStash(source, stash.entry);
             }
           },
         },

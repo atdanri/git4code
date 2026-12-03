@@ -2,9 +2,10 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { runGit, type GitSource } from '../git/exec';
+import { nulSeparated, PATHSPEC_FROM_STDIN, runGit, type GitExecOptions, type GitSource } from '../git/exec';
 import { parseNameStatus } from '../log/logLoader';
 import type { CommitFile } from '../shared/logProtocol';
+import { dropStash, resolveStashRef, unmergedPaths } from '../stash/stashOperations';
 
 /**
  * The shelf: changes taken out of the working tree and kept as patch files outside of the repository.
@@ -26,16 +27,95 @@ export interface Shelf {
 
 export class NothingToShelveError extends Error {}
 
+/**
+ * A patch git can apply, whatever the diff settings of the user are: no external diff tool, no textconv filter,
+ * no colors and the standard a/ and b/ prefixes (diff.noprefix, diff.mnemonicPrefix).
+ */
+const PATCH_OPTIONS = [
+  '--binary',
+  '-M',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--no-color',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+];
+
 /** Writes the difference between two commits (or a commit and the working tree) as a patch file. */
 export async function writePatch(source: GitSource, file: string, revisions: readonly string[]): Promise<void> {
   // git writes the file itself: no size limit and no re-encoding of the content.
-  await runGit(source, ['diff', '--binary', '-M', `--output=${file}`, ...revisions]);
+  await runGit(source, ['diff', ...PATCH_OPTIONS, `--output=${file}`, ...revisions]);
 }
 
 /** Writes the changes of one commit as a patch file; works for the first commit of a repository as well. */
 export async function writeCommitPatch(source: GitSource, file: string, hash: string): Promise<void> {
   // A merge commit gives its change against the first parent, as the log shows it.
-  await runGit(source, ['show', '--format=', '--binary', '-M', '--diff-merges=first-parent', `--output=${file}`, hash]);
+  await runGit(source, ['show', '--format=', ...PATCH_OPTIONS, '--diff-merges=first-parent', `--output=${file}`, hash]);
+}
+
+/** Runs a task on a temporary index that holds `tree`; the index and working tree of the repository stay as they are. */
+async function withTemporaryIndex<T>(
+  source: GitSource,
+  tree: string,
+  task: (options: Pick<GitExecOptions, 'env'>, directory: string) => Promise<T>,
+): Promise<T> {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'git4code-index-'));
+  const options = { env: { GIT_INDEX_FILE: path.join(directory, 'index') } };
+  try {
+    await runGit(source, ['read-tree', tree], options);
+    return await task(options, directory);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
+
+/** Paths of a NUL-separated git output. */
+function nulList(output: string): string[] {
+  return output.split('\0').filter((entry) => entry !== '');
+}
+
+/** The staged paths, without renames: a rename is its deleted old path and its added new path. */
+async function stagedPaths(source: GitSource): Promise<Set<string>> {
+  return new Set(nulList(await runGit(source, ['diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD'])));
+}
+
+/**
+ * The staging `git apply --3way` leaves behind, to be undone: the index entries of the patched paths that were
+ * staged before, and the paths staged before at all.
+ */
+async function indexBeforeThreeWay(
+  source: GitSource,
+  file: string,
+): Promise<{ staged: Set<string>; entries: string[] }> {
+  const staged = await stagedPaths(source);
+  // `--numstat -z`: `added<TAB>deleted<TAB>path` per file.
+  const patched = nulList(await runGit(source, ['apply', '--numstat', '-z', file]))
+    .map((line) => line.split('\t').slice(2).join('\t'))
+    .filter((patchedPath) => staged.has(patchedPath));
+  const entries =
+    patched.length === 0 ? [] : nulList(await runGit(source, ['ls-files', '--stage', '-z', '--', ...patched]));
+  // `<mode> <hash> <stage><TAB><path>`; only entries without conflicts.
+  return { staged, entries: entries.filter((entry) => / 0\t/.test(entry)) };
+}
+
+/**
+ * After `git apply --3way`: the patch only changes the working tree, as a plain `git apply` does. Paths the merge
+ * newly staged are unstaged, patched paths that were staged before get their previous index entry back.
+ * Paths with conflicts stay as they are, so that the conflicts can be resolved.
+ */
+async function restoreIndexAfterThreeWay(
+  source: GitSource,
+  before: { staged: Set<string>; entries: string[] },
+): Promise<void> {
+  const unmerged = new Set(nulList(await unmergedPaths(source)));
+  const newlyStaged = [...(await stagedPaths(source))].filter((p) => !before.staged.has(p) && !unmerged.has(p));
+  if (newlyStaged.length > 0) {
+    await runGit(source, ['reset', '-q', ...PATHSPEC_FROM_STDIN], { input: nulSeparated(newlyStaged) });
+  }
+  const entries = before.entries.filter((entry) => !unmerged.has(entry.slice(entry.indexOf('\t') + 1)));
+  if (entries.length > 0) {
+    await runGit(source, ['update-index', '-z', '--index-info'], { input: `${nulSeparated(entries)}\0` });
+  }
 }
 
 /** Applies a patch file to the working tree; falls back to a three-way merge if it does not apply cleanly. */
@@ -44,20 +124,25 @@ export async function applyPatch(source: GitSource, file: string): Promise<'appl
     await runGit(source, ['apply', '--whitespace=nowarn', file]);
     return 'applied';
   } catch (error) {
-    const conflicted = (): Promise<string> =>
-      runGit(source, ['diff', '--name-only', '--diff-filter=U']).catch(() => '');
-    const conflictedBefore = await conflicted();
+    const conflictedBefore = await unmergedPaths(source);
+    const indexBefore = await indexBeforeThreeWay(source, file).catch(() => undefined);
+    let result: 'applied' | 'conflicts';
     try {
       await runGit(source, ['apply', '--whitespace=nowarn', '--3way', file]);
-      return 'applied';
+      result = 'applied';
     } catch {
       // The three-way merge applied the patch, but left conflicts to resolve.
-      if ((await conflicted()) !== conflictedBefore) {
-        return 'conflicts';
+      if ((await unmergedPaths(source)) === conflictedBefore) {
+        // The plain attempt tells best why the patch does not apply.
+        throw error;
       }
-      // The plain attempt tells best why the patch does not apply.
-      throw error;
+      result = 'conflicts';
     }
+    // The patch is applied in any case; an index left staged is no reason to report a failure.
+    if (indexBefore) {
+      await restoreIndexAfterThreeWay(source, indexBefore).catch(() => undefined);
+    }
+    return result;
   }
 }
 
@@ -92,9 +177,19 @@ export async function applyPatchText(source: GitSource, text: string): Promise<'
   }
 }
 
-/** Files that differ from HEAD (staged or not), without untracked files. */
+/**
+ * Files that differ from HEAD (staged or not), without untracked files and without submodules: git stash does not
+ * take a changed submodule, and a patch cannot restore one.
+ */
 export async function localChanges(source: GitSource): Promise<CommitFile[]> {
-  return parseNameStatus(await runGit(source, ['diff', '--name-status', '-z', '-M', 'HEAD']));
+  return parseNameStatus(
+    await runGit(source, ['diff', '--name-status', '-z', '-M', '--ignore-submodules=all', 'HEAD']),
+  );
+}
+
+/** The newest stash, or '' if there is none. */
+async function stashTip(source: GitSource): Promise<string> {
+  return (await runGit(source, ['rev-parse', '-q', '--verify', 'refs/stash']).catch(() => '')).trim();
 }
 
 /**
@@ -113,15 +208,11 @@ export async function shelveChanges(
   if (files.length === 0) {
     throw new NothingToShelveError();
   }
-  // A rename consists of its old and its new path. The stash runs with pathspec magic, so paths are marked literal.
-  const pathspecs = selected
-    ? [
-        '--',
-        ...files
-          .flatMap((file) => [file.path, ...(file.originalPath ? [file.originalPath] : [])])
-          .map((p) => `:(literal)${p}`),
-      ]
-    : [];
+  // The stash takes exactly these files, never a submodule. A rename consists of its old and its new path.
+  // The stash runs with pathspec magic, so paths are marked literal.
+  const pathspecs = files
+    .flatMap((file) => [file.path, ...(file.originalPath ? [file.originalPath] : [])])
+    .map((p) => `:(literal)${p}`);
   await fs.mkdir(directory, { recursive: true });
   const id = `${Date.now()}-${randomBytes(4).toString('hex')}`;
   const shelf: Shelf = {
@@ -134,54 +225,81 @@ export async function shelveChanges(
     base: (await runGit(source, ['rev-parse', 'HEAD'])).trim(),
   };
 
-  if (selected) {
-    // A path that is deleted in the index (git rm, the old name of a rename) is unknown to `git stash -- <path>`.
-    // Back in the index it is a deletion in the working tree, which the stash takes.
-    const removed = files.flatMap((file) =>
-      file.status === 'deleted' ? [file.path] : file.originalPath ? [file.originalPath] : [],
-    );
-    if (removed.length > 0) {
-      await runGit(source, ['reset', '-q', 'HEAD', '--', ...removed]);
-    }
+  // A path that is deleted in the index (git rm, the old name of a rename) is unknown to `git stash -- <path>`.
+  // Back in the index it is a deletion in the working tree, which the stash takes.
+  const removed = files.flatMap((file) =>
+    file.status === 'deleted' ? [file.path] : file.originalPath ? [file.originalPath] : [],
+  );
+  if (removed.length > 0) {
+    await runGit(source, ['reset', '-q', 'HEAD', ...PATHSPEC_FROM_STDIN], { input: nulSeparated(removed) });
   }
-  await runGit(source, ['stash', 'push', '-m', `Git4Code: Shelve ${name}`, ...pathspecs], { pathspecMagic: true });
+  const before = await stashTip(source);
+  await runGit(source, ['stash', 'push', '-m', `Git4Code: Shelve ${name}`, ...PATHSPEC_FROM_STDIN], {
+    pathspecMagic: true,
+    input: nulSeparated(pathspecs),
+  });
+  // With nothing to save git succeeds without a stash; refs/stash is then still the stash of the user, if any.
+  const hash = await stashTip(source);
+  if (hash === '' || hash === before) {
+    throw new NothingToShelveError();
+  }
+  const stash = { index: 0, hash, description: '' };
   try {
-    await writePatch(source, shelf.patch, ['stash@{0}^1', 'stash@{0}']);
+    await writePatch(source, shelf.patch, [`${hash}^1`, hash]);
     const { size } = await fs.stat(shelf.patch);
     if (size === 0) {
       throw new Error('The patch of the shelf is empty.');
     }
+    // The patch must apply to the commit it was made on, before the stash is dropped.
+    await withTemporaryIndex(source, `${hash}^1`, (options) =>
+      runGit(source, ['apply', '--cached', '--check', '--whitespace=nowarn', shelf.patch], options),
+    );
     await fs.writeFile(path.join(directory, `${id}.json`), JSON.stringify(shelf, null, 2));
   } catch (error) {
     // Nothing is lost: the changes go back from the stash to the working tree.
-    await runGit(source, ['stash', 'pop', '--index'], { pathspecMagic: true }).catch(() =>
-      runGit(source, ['stash', 'pop'], { pathspecMagic: true }),
+    const ref = await resolveStashRef(source, stash);
+    await runGit(source, ['stash', 'pop', '--index', ref], { pathspecMagic: true }).catch(() =>
+      runGit(source, ['stash', 'pop', ref], { pathspecMagic: true }),
     );
     await fs.rm(shelf.patch, { force: true });
     throw error;
   }
-  await runGit(source, ['stash', 'drop'], { pathspecMagic: true });
+  await dropStash(source, stash);
   return shelf;
 }
 
+/** git's own test: content with a NUL byte in its first 8000 bytes is binary. */
+function isBinary(content: Buffer): boolean {
+  return content.subarray(0, 8000).includes(0);
+}
+
 /**
- * The content a file has with the shelf applied to its base commit; empty for a file the shelf deletes.
- * The patch is applied to a temporary index, so neither the working tree nor the index of the repository change.
+ * The content a file has with the shelf applied to its base commit; empty for a file the shelf deletes,
+ * undefined for binary content. The patch is applied to a temporary index, so neither the working tree nor the
+ * index of the repository change.
  */
-export async function shelvedFileContent(source: GitSource, shelf: Shelf, relativePath: string): Promise<string> {
-  if (!shelf.base) {
+export async function shelvedFileContent(
+  source: GitSource,
+  shelf: Shelf,
+  relativePath: string,
+): Promise<string | undefined> {
+  const { base } = shelf;
+  if (!base) {
     throw new Error('The shelf does not record the commit it was made on.');
   }
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'git4code-shelf-'));
-  const options = { env: { GIT_INDEX_FILE: path.join(directory, 'index') } };
-  try {
-    await runGit(source, ['read-tree', shelf.base], options);
+  return withTemporaryIndex(source, base, async (options, directory) => {
     await runGit(source, ['apply', '--cached', '--whitespace=nowarn', shelf.patch], options);
-    // `:<path>` names the file in the (temporary) index.
-    return await runGit(source, ['show', `:${relativePath}`], options).catch(() => '');
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true });
-  }
+    // Only a file that is not in the index has no content: one the shelf deletes.
+    if ((await runGit(source, ['ls-files', '--cached', '-z', '--', relativePath], options)) === '') {
+      return '';
+    }
+    // git writes the file itself: no size limit and no decoding of binary content.
+    // git creates the directories of the prefix only along forward slashes.
+    const prefix = `${path.join(directory, 'files').replaceAll('\\', '/')}/`;
+    await runGit(source, ['checkout-index', `--prefix=${prefix}`, '--', relativePath], options);
+    const content = await fs.readFile(path.join(prefix, relativePath));
+    return isBinary(content) ? undefined : content.toString('utf8');
+  });
 }
 
 /** All shelves in the directory, newest first. */

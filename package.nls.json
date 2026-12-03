@@ -104,7 +104,7 @@
   "configuration.update.method.ask": "Ask every time",
   "configuration.update.method.merge": "Merge incoming changes into the current branch",
   "configuration.update.method.rebase": "Rebase the current branch on top of incoming changes",
-  "configuration.push.protectedBranches.description": "Protected branches: Force Push to these branches is refused. `*` matches any characters.",
+  "configuration.push.protectedBranches.description": "Protected branches: Force Push to these branches is refused. Each entry is a regular expression that has to match the whole branch name, e.g. `release/.*`.",
   "command.stash.branch.title": "Unstash as Branch…",
   "command.applyPatchFromClipboard.title": "Apply Patch from Clipboard…",
   "command.commitView.delete.title": "Delete"

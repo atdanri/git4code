@@ -38,6 +38,9 @@ export const Strings = {
   errorNoChangesNoMessage: 'Select files to commit and specify commit message', // error.no.changes.no.commit.message
   amendMessageNotLoaded: 'Could not load commit message of the commit to amend.', // amend.commit.load.message.error.text
   commitFailed: 'Commit failed',
+  commitWithUnmergedPaths: 'Committing is not possible because you have unmerged files.', // error.commit.cant.commit.with.unmerged.paths
+  changesOutdated: 'Some of the selected changes no longer exist. Check the selection and commit again.',
+  amendChooseRepository: 'Select the repository whose last commit to amend',
   messageHistory: 'Commit Message History', // commit.message.history.action.name
   noMessageHistory: 'There are no recent commit messages.',
   ignoreTitle: 'Add to .gitignore', // git.add.to.exclude.file.action.text / changes.action.ignore
@@ -239,6 +242,17 @@ export const BranchStrings = {
     'Your local changes would be overwritten by checkout. Smart Checkout stashes them, checks out and restores them; Force Checkout discards them.',
   smartCheckout: 'Smart Checkout', // smart.operation.dialog.smart.operation.checkout
   forceCheckout: 'Force Checkout', // smart.operation.dialog.force.operation.checkout
+  /** notification.title.untracked.files.prevent.operation */
+  untrackedFilesPreventCheckout: 'Untracked Files Prevent Checkout',
+  /** notification.content.untracked.files.prevent.operation.move.or.commit */
+  untrackedFilesMoveOrCommit: (files: string): string => `Move or commit them before checkout:\n${files}`,
+  /** branches.checkout.s */
+  checkoutRef: (ref: string): string => `Checkout ${ref}`,
+  /** branches.checkout.with.reset.local.has.more.commits */
+  localHasMoreCommits: (local: string, remote: string): string =>
+    `Local branch '${local}' has commits that do not exist in '${remote}'. Rebase '${local}' onto '${remote}', or drop local commits?`,
+  rebaseOntoRemote: 'Rebase onto Remote', // checkout.and.rebase
+  dropLocalCommits: 'Drop Local Commits', // branches.drop.local.commits
   showDiffWithWorkingTree: 'Show Diff with Working Tree', // branches.show.diff.with.working.tree
   /** branches.compare.with.branch */
   compareWith: (current: string): string => `Compare with ${current}`,
@@ -252,6 +266,11 @@ export const BranchStrings = {
   rename: 'Rename…',
   delete: 'Delete', // branches.action.delete
   notFullyMerged: 'The branch is not fully merged. Its commits may become unreachable.',
+  deletedBranch: (branch: string): string => `Deleted branch ${branch}`, // delete.branch.operation.deleted.branch
+  restore: 'Restore', // action.NotificationAction.GitDeleteBranchOperation.text.restore
+  deleteTrackedBranch: 'Delete Tracked Branch', // action.NotificationAction.GitDeleteBranchOperation.text.delete.tracked.branch
+  couldNotRestore: (branch: string): string => `Could not Restore ${branch}`, // delete.branch.operation.could.not.restore.branch.error
+  unsetUpstream: 'Unset upstream branch', // new.branch.dialog.unset.upstream.branch.checkbox
   noRemote: 'no remote configured',
   newTag: 'New Tag…', // action.Git.Tag.text
   errorTagInvalid: 'Tag name is not valid',
@@ -263,6 +282,12 @@ export const BranchStrings = {
   errorNameInvalid: (name: string): string => `Branch name ${name} is not valid`,
   /** new.branch.dialog.error.branch.already.exists */
   errorNameExists: (name: string): string => `Branch name ${name} already exists`,
+  /** new.branch.dialog.error.branch.clashes.with.remote */
+  errorNameClashesWithRemote: (name: string): string =>
+    `Branch name ${name} conflicts with remote branch with the same name`,
+  /** new.branch.dialog.error.branch.clashes.with.directory */
+  errorNameClashesWithDirectory: (name: string): string =>
+    `Branch name ${name} conflicts with local branch directory with the same name`,
   /** branches.new.branch.from.branch */
   newBranchFrom: (branch: string): string => `New Branch from ${branch}…`,
   /** branches.checkout.and.rebase.onto.branch */
@@ -326,6 +351,8 @@ export const OperationStrings = {
   forcePushConfirmation: (branch: string, target: string): string =>
     `Force push ${branch} to ${target}? Commits on the remote branch that are not in the local branch are lost.`,
   pushTags: 'Push Tags', // push.dialog.push.tags
+  authenticationHint:
+    'Git4Code runs this command without a credential prompt. Configure a credential helper (git config credential.helper) or an SSH key for the remote.',
   commitsToPush: (count: number, more: boolean): string =>
     count === 0 ? 'No commits to push' : `${count}${more ? '+' : ''} ${count === 1 ? 'commit' : 'commits'}`,
   updateProject: 'Update Project', // action.Vcs.UpdateProject.text
@@ -333,6 +360,20 @@ export const OperationStrings = {
   updateRebase: 'Rebase the current branch on top of incoming changes', // update.options.type.rebase
   noTrackedBranch: (repositories: string): string =>
     `No tracked branch configured for the current branch in ${repositories}`,
+  nothingToUpdate: 'Nothing to update', // update.process.nothing.to.update
+  noCurrentBranch: (repositories: string): string => `Cannot update: no current branch in ${repositories}`, // notification.title.can.t.update.no.current.branch
+  updateUnfinishedMerge: 'You have unfinished merge. These conflicts must be resolved before update.', // update.process.error.message.unfinished.merge
+  updateUnfinishedRebase: 'You have unfinished rebase process. These conflicts must be resolved before update.', // update.process.error.description.unfinished.rebase
+  updateUnfinished: (operation: string): string =>
+    `You have unfinished ${operation} process. It must be finished before update.`,
+  updateUnmergedFiles: 'Unmerged files detected. These conflicts must be resolved before update.', // update.process.error.message.unmerged.files
+  trackedBranchMissing: (branch: string): string => `The tracked branch ${branch} does not exist`,
+  /** restore.notification.failed.title, restore.notification.failed.stash.message */
+  localChangesNotRestored: (operation: string): string =>
+    `Local changes were not restored. Before ${operation} your uncommitted changes were saved to stash.`,
+  /** stash.unstash.unresolved.conflict.warning.notification.title, ...message */
+  localChangesRestoredWithConflicts:
+    'Local changes were restored with conflicts. Your uncommitted changes were saved to stash. Unstash is not complete, you have unresolved merges in your working tree. Resolve conflicts and drop the stash.',
   pull: 'Pull…', // action.Git.Pull.text
   pullBranchPlaceholder: (remote: string): string => `Branch of ${remote} to pull`,
   pullMerge: 'Merge',
@@ -369,6 +410,9 @@ export const OperationStrings = {
   undoCommit: 'Undo Commit…', // action.Git.Uncommit.text
   undoCommitNotHead: 'Undo Commit is only available for the last commit of the current branch.',
   undoCommitRoot: 'The first commit of a repository cannot be undone.',
+  undoCommitFailed: 'Cannot Undo Commit', // git.undo.action.cant.undo.commit.failure
+  commitParents: (count: number): string => `Selected commit has ${count} parents`, // rebase.log.commit.editing.action.disabled.parents.description
+  cantRevertMergeCommit: 'Reverting merge commits is not allowed', // action.description.cant.revert.merge.commit
   mergeCommitsMixed: 'Merge commits can only be selected together with other merge commits.',
   undoCommitConfirmation: 'Undo the last commit? Its changes stay staged in the working tree.',
   undo: 'Undo',
@@ -420,6 +464,8 @@ export const OperationStrings = {
   nothingToStash: 'No local changes to save.',
   popStash: 'Pop Stash', // unstash.button.pop
   applyStash: 'Apply Stash', // unstash.button.apply
+  reinstateIndex: 'Reinstate index', // unstash.reinstate.index
+  reinstateIndexDescription: 'Attempt to reinstate index as well as working tree changes', // unstash.reinstate.index.tooltip
   dropStash: 'Drop',
   dropStashConfirmation: (stash: string): string => `Drop stash "${stash}"?`,
   noRemotes: 'No remotes are configured for the repository.',
@@ -436,6 +482,13 @@ export const StashStrings = {
   unstashAsBranch: 'Unstash as Branch', // action.Git.Stash.UnstashAs.text, unstash.button.branch
   branchName: 'As new branch:', // unstash.branch.label
   dropConfirmation: (stash: string): string => `Drop stash "${stash}"?`,
+  notFound: 'The stash no longer exists: it was dropped or popped in the meantime.',
+  // notification.title.unstash.failed.index.conflict
+  indexConflict:
+    'Unstash failed due to an index conflict. The stash was kept; unstash it without reinstating the index.',
+  unstashedWithConflicts: 'Unstashed with conflicts', // unstash.unstashed.with.conflicts.error.title
+  // stash.unstash.unresolved.conflict.warning.notification.message
+  poppedWithConflicts: 'Unstashed with conflicts. The stash was kept: resolve the conflicts and drop the stash.',
   clearConfirmation: 'Clear all stashes? This cannot be undone.',
 } as const;
 
@@ -456,6 +509,7 @@ export const ShelfStrings = {
   deleteConfirmation: (shelf: string): string => `Delete shelf "${shelf}"? Its changes are lost.`,
   showPatch: 'Show Patch',
   showDiff: 'Show Diff',
+  binaryContent: 'Binary file: the content cannot be shown as text.',
   repositoryNotOpen: (root: string): string => `The repository of the shelf is not open: ${root}`,
   patch: 'Patch', // group.Patch.MainMenu.text
   createPatch: 'Create Patch from Local Changes…', // action.ChangesView.CreatePatch.text
@@ -488,6 +542,7 @@ export const EditStrings = {
   pushedConfirmation:
     'The commit is already pushed. Editing it rewrites the history of the branch, which then has to be force pushed.',
   editAnyway: 'Edit Anyway',
+  pushedToProtected: (branch: string): string => `The commit is already pushed to protected branch '${branch}'`, // rebase.log.commit.editing.action.commit.pushed.to.protected.branch.error.text
   interactiveRebase: 'Interactively Rebase from Here…', // action.Git.Interactive.Rebase.text
   rebaseTitle: 'Rebasing Commits', // rebase.interactive.dialog.title
   startRebasing: 'Start Rebasing', // rebase.interactive.dialog.start.rebase

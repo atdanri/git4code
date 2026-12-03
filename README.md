@@ -42,7 +42,7 @@ Download `git4code-<version>.vsix` from the [Releases](https://github.com/atdanr
 |---|---|---|
 | `git4code.keymap.enabled` | `false` | Enables the additional keyboard shortcuts (see below) |
 | `git4code.update.method` | `ask` | How Update Project integrates incoming changes: `ask`, `merge` or `rebase` |
-| `git4code.push.protectedBranches` | `["main", "master"]` | Force Push to these branches is refused; `*` matches any characters |
+| `git4code.push.protectedBranches` | `["main", "master"]` | Force Push to these branches is refused; each entry is a regular expression matching the whole branch name, e.g. `release/.*` |
 | `git4code.log.highlightCherryPicked` | `false` | Dims commits of another branch whose change the current branch already contains |
 | `git4code.branches.showRecent` | `true` | Shows the branches checked out last at the top of the branches popup |
 | `git4code.branches.showTags` | `true` | Shows tags in the branches popup |

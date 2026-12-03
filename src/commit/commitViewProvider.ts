@@ -1,13 +1,13 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { currentRepository, repositoryKey } from '../git/gitApi';
+import { repositoryKey } from '../git/gitApi';
 import { revisionUri } from '../git/revisionUri';
-import type { ChangeItem, FromWebview, ToWebview } from '../shared/commitProtocol';
+import type { ChangeItem, CommitViewState, FromWebview, ToWebview } from '../shared/commitProtocol';
 import { deleteConfirmation, filesCommitted, moreFiles, rollbackConfirmation, Strings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
 import { iconButton, webviewHtml, webviewOptions } from '../util/webviewHtml';
-import { changesBelow, collectState } from './commitModel';
+import { changesBelow, collectState, resolveChanges } from './commitModel';
 import { commitFiles, rollbackFiles } from './commitOperations';
 import { addRecentMessage, ignorePaths, type IgnoreTarget } from './ignore';
 
@@ -101,6 +101,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       void vscode.window.showWarningMessage(Strings.noRepository);
       return;
     }
+    await this.updateStatus();
     const state = collectState(this.api);
     const targets = uris.map((uri) => uri.fsPath);
     const included = changesBelow([...state.changes, ...state.unversioned], targets);
@@ -139,7 +140,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       } else if (item.kind === 'deleted') {
         await vscode.commands.executeCommand(
           'vscode.open',
-          this.api.toGitUri(uri, 'HEAD'),
+          await revisionUri(this.api, item.repo, uri, 'HEAD'),
           options,
           `${name} (${Strings.headRevision})`,
         );
@@ -289,8 +290,8 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       void vscode.window.showWarningMessage(Strings.noRepository);
       return;
     }
-    const state = collectState(this.api);
-    this.items = new Map([...state.changes, ...state.unversioned].map((item) => [item.id, item]));
+    await this.updateStatus();
+    const state = this.updateItems();
     const ids = changesBelow(
       state.changes,
       uris.map((uri) => uri.fsPath),
@@ -328,8 +329,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     if (!this.view?.visible) {
       return;
     }
-    const state = collectState(this.api);
-    this.items = new Map([...state.changes, ...state.unversioned].map((item) => [item.id, item]));
+    const state = this.updateItems();
     this.post({ type: 'state', state });
     if (this.pendingMessage !== undefined) {
       this.post({ type: 'message', text: this.pendingMessage });
@@ -339,6 +339,21 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       this.post(this.pendingCheck === 'all' ? { type: 'checkAll' } : { type: 'check', ids: this.pendingCheck });
       this.pendingCheck = undefined;
     }
+  }
+
+  /** Reads the changes of all repositories again; the view shows them with the next postState. */
+  private updateItems(): CommitViewState {
+    const state = collectState(this.api);
+    this.items = new Map([...state.changes, ...state.unversioned].map((item) => [item.id, item]));
+    return state;
+  }
+
+  /**
+   * The state of vscode.git may lag behind the disk. Like ChangeListManager.invokeAfterUpdate in the original,
+   * actions that work on the current changes wait for a fresh status first.
+   */
+  private async updateStatus(): Promise<void> {
+    await Promise.allSettled(this.api.repositories.map((repository) => repository.status()));
   }
 
   /** The changes with the given ids, as the view last showed them. */
@@ -398,7 +413,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         break;
       case 'amend':
         if (message.enabled) {
-          await this.loadAmendMessage();
+          await this.loadAmendMessage(message.ids);
         }
         break;
       case 'commit':
@@ -407,28 +422,66 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     }
   }
 
-  private async loadAmendMessage(): Promise<void> {
-    const repository = currentRepository(this.api) ?? this.api.repositories[0];
+  /**
+   * The message of the commit to amend (AmendCommitHandlerImpl.setAmendMessage): of the only repository, else of the
+   * repositories of the included changes. Nothing is loaded when that is unknown.
+   */
+  private async loadAmendMessage(ids: readonly string[]): Promise<void> {
+    const only = this.api.repositories.length === 1 ? this.api.repositories[0] : undefined;
+    const roots = only ? [only.rootUri.fsPath] : [...this.byRepository(this.resolve(ids)).keys()];
     try {
-      if (!repository) {
-        throw new Error(Strings.noRepository);
+      const messages: string[] = [];
+      for (const root of roots) {
+        const repository = this.repository(root);
+        if (!repository) {
+          throw new Error(Strings.noRepository);
+        }
+        messages.push((await repository.getCommit('HEAD')).message.trimEnd());
       }
-      const commit = await repository.getCommit('HEAD');
-      this.post({ type: 'message', text: commit.message.trimEnd() });
+      const message = [...new Set(messages)].join('\n');
+      if (message.trim() !== '') {
+        this.post({ type: 'message', text: message });
+      }
     } catch {
       void vscode.window.showWarningMessage(Strings.amendMessageNotLoaded);
     }
   }
 
+  /** The repository whose last commit a message-only amend changes: the only one, or the one the user picks. */
+  private async amendRepository(): Promise<Repository | undefined> {
+    const repositories = this.api.repositories;
+    if (repositories.length <= 1) {
+      return repositories[0];
+    }
+    const picked = await vscode.window.showQuickPick(
+      repositories.map((repository) => ({
+        label: path.basename(repository.rootUri.fsPath),
+        description: repository.state.HEAD?.name,
+        repository,
+      })),
+      { title: Strings.amendChooseRepository },
+    );
+    return picked?.repository;
+  }
+
   private async commit(ids: readonly string[], message: string, amend: boolean, push: boolean): Promise<void> {
-    const items = this.resolve(ids);
+    await this.updateStatus();
+    this.updateItems();
+    const { items, missing } = resolveChanges(this.items, ids);
+    if (missing > 0) {
+      // Committing fewer files than the user checked (or, with Amend, only the message) would be a surprise.
+      void vscode.window.showWarningMessage(Strings.changesOutdated);
+      this.postState();
+      return;
+    }
     const byRepository = this.byRepository(items);
     if (byRepository.size === 0 && amend) {
       // Amend without files changes only the message of the last commit.
-      const repository = currentRepository(this.api) ?? this.api.repositories[0];
-      if (repository) {
-        byRepository.set(repository.rootUri.fsPath, []);
+      const repository = await this.amendRepository();
+      if (!repository) {
+        return;
       }
+      byRepository.set(repository.rootUri.fsPath, []);
     }
     if (byRepository.size === 0) {
       void vscode.window.showWarningMessage(Strings.errorNoChanges);

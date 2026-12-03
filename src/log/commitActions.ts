@@ -10,11 +10,13 @@ import { EditStrings, newTagTitle, OperationStrings, Strings } from '../strings'
 import type { API, Repository } from '../typings/git';
 import { editMessageInEditor } from '../util/messageEditor';
 import { errorText, runOperation, separator, withProgress } from '../util/ui';
+import { cherryPickCommits } from './cherryPick';
 import {
   CommitEditingError,
   dropCommits,
   isPushed,
   oldestCommit,
+  protectedBranchContaining,
   rebaseRange,
   rewordCommit,
   runRebase,
@@ -156,24 +158,31 @@ export class LogCommitActions {
     }
   }
 
-  /** Vcs.CherryPick: applies the commits to the current branch, oldest first. */
+  /**
+   * Vcs.CherryPick: applies the commits to the current branch, oldest first. Commits that would be empty are skipped;
+   * commits published on a protected branch get the "cherry picked from" line (CherryPickProcess).
+   */
   async cherryPick(hashes: readonly string[], root?: string): Promise<void> {
     const ordered = [...hashes].reverse();
-    await this.runOnCommit(root, OperationStrings.cherryPick, ordered[0], async (source) => [
-      'cherry-pick',
-      ...(await this.mainlineArgs(source, ordered)),
-      ...ordered,
-    ]);
+    await this.runOnCommitWith(root, OperationStrings.cherryPick, ordered[0], async (source) => {
+      const mainline = (await this.mainlineArgs(source, ordered)).length > 0;
+      const patterns = this.protectedPatterns(source.root);
+      const published = await Promise.all(ordered.map((hash) => protectedBranchContaining(source, hash, patterns)));
+      await cherryPickCommits(source, ordered, {
+        mainline,
+        recordOrigin: published.every((branch) => branch !== undefined),
+      });
+    });
   }
 
-  /** Git.Revert.In.Log: commits the reverse of the commits, newest first. */
+  /** Git.Revert.In.Log: commits the reverse of the commits, newest first. Merge commits are refused (GitRevertAction). */
   async revertCommit(hashes: readonly string[], root?: string): Promise<void> {
-    await this.runOnCommit(root, OperationStrings.revertCommit, hashes[0], async (source) => [
-      'revert',
-      '--no-edit',
-      ...(await this.mainlineArgs(source, hashes)),
-      ...hashes,
-    ]);
+    await this.runOnCommit(root, OperationStrings.revertCommit, hashes[0], async (source) => {
+      if ((await this.parentCounts(source, hashes)).some((count) => count > 1)) {
+        throw new Error(OperationStrings.cantRevertMergeCommit);
+      }
+      return ['revert', '--no-edit', ...hashes];
+    });
   }
 
   /** Git.PushUpToCommit: pushes the commits of the current branch up to the given one to the tracked branch. */
@@ -267,6 +276,24 @@ export class LogCommitActions {
     if (source && (await resolveCommit(source, `${hash}^`)) === undefined) {
       void vscode.window.showWarningMessage(OperationStrings.undoCommitRoot);
       return;
+    }
+    // GitUncommitAction is a commit editing action: no merge commits, nothing published on a protected branch.
+    if (source && isHash(hash)) {
+      let reason: string | undefined;
+      try {
+        const [parents = 0] = await this.parentCounts(source, [hash]);
+        const protectedBranch = await protectedBranchContaining(source, hash, this.protectedPatterns(source.root));
+        reason =
+          parents > 1
+            ? OperationStrings.commitParents(parents)
+            : protectedBranch && EditStrings.pushedToProtected(protectedBranch);
+      } catch (error) {
+        reason = errorText(error);
+      }
+      if (reason) {
+        void vscode.window.showErrorMessage(`${OperationStrings.undoCommitFailed}: ${reason}`);
+        return;
+      }
     }
     const answer = await vscode.window.showWarningMessage(
       OperationStrings.undoCommitConfirmation,
@@ -452,8 +479,8 @@ export class LogCommitActions {
   }
 
   /**
-   * Runs an edit of the history: warns if a commit is already pushed, lets `prepare` ask the user
-   * (undefined: cancelled) and reports failures.
+   * Runs an edit of the history: refuses it if a commit is pushed to a protected branch, warns if one is pushed to
+   * another branch, lets `prepare` ask the user (undefined: cancelled) and reports failures.
    */
   private async edit(
     source: GitSource,
@@ -464,6 +491,13 @@ export class LogCommitActions {
     try {
       // If any of the commits is pushed, the oldest one is.
       const oldest = hashes.length === 1 ? hashes[0] : await oldestCommit(source, hashes);
+      const protectedBranch =
+        oldest && (await protectedBranchContaining(source, oldest, this.protectedPatterns(source.root)));
+      if (protectedBranch) {
+        // GitCommitEditingActionBase: rewriting what a protected branch contains is not allowed.
+        void vscode.window.showErrorMessage(`${EditStrings.failed}: ${EditStrings.pushedToProtected(protectedBranch)}`);
+        return;
+      }
       if (oldest !== undefined && (await isPushed(source, oldest))) {
         const answer = await vscode.window.showWarningMessage(
           EditStrings.pushedConfirmation,
@@ -489,16 +523,31 @@ export class LogCommitActions {
     }
   }
 
-  /**
-   * A merge commit is applied or reverted relative to its first parent. git takes that option for all commits of
-   * the command, so merge commits cannot be mixed with others.
-   */
-  private async mainlineArgs(source: GitSource, hashes: readonly string[]): Promise<string[]> {
+  /** The patterns of the protected branches (git4code.push.protectedBranches), as the push dialog reads them. */
+  private protectedPatterns(root: string): string[] {
+    return vscode.workspace
+      .getConfiguration('git4code.push', vscode.Uri.file(root))
+      .get<string[]>('protectedBranches', ['main', 'master']);
+  }
+
+  /** The number of parents of each commit. */
+  private async parentCounts(source: GitSource, hashes: readonly string[]): Promise<number[]> {
     if (!hashes.every(isHash)) {
       throw new Error(OperationStrings.unknownRevision(hashes.join(' ')));
     }
     const output = await runGit(source, ['rev-list', '--no-walk=unsorted', '--parents', ...hashes]);
-    const merges = output.split('\n').filter((line) => line.trim().split(' ').length > 2).length;
+    return output
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => line.trim().split(' ').length - 1);
+  }
+
+  /**
+   * A merge commit is cherry-picked relative to its first parent. git takes that option for all commits of the
+   * command, so merge commits cannot be mixed with others.
+   */
+  private async mainlineArgs(source: GitSource, hashes: readonly string[]): Promise<string[]> {
+    const merges = (await this.parentCounts(source, hashes)).filter((count) => count > 1).length;
     if (merges === 0) {
       return [];
     }
@@ -515,12 +564,22 @@ export class LogCommitActions {
     hash: string | undefined,
     args: (source: GitSource, hash: string) => string[] | Promise<string[]>,
   ): Promise<void> {
+    await this.runOnCommitWith(root, title, hash, async (source, commit) => runGit(source, await args(source, commit)));
+  }
+
+  /** Runs an operation on a commit of the log and reloads the log afterwards. */
+  private async runOnCommitWith(
+    root: string | undefined,
+    title: string,
+    hash: string | undefined,
+    task: (source: GitSource, hash: string) => Promise<unknown>,
+  ): Promise<void> {
     const repository = this.host.repositoryFor(root);
     const source = this.source(root);
     if (!repository || !source || !hash || !isHash(hash)) {
       return;
     }
-    await runOperation(title, repository, async () => runGit(source, await args(source, hash)));
+    await runOperation(title, repository, () => task(source, hash));
     await this.host.refresh();
   }
 

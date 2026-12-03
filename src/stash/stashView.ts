@@ -7,7 +7,16 @@ import { emptyRevisionUri, revisionUri } from '../git/revisionUri';
 import { OperationStrings, StashStrings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
-import { clearStashes, listStashes, stashBranch, stashFiles, type StashEntry, type StashFile } from './stashOperations';
+import {
+  applyStash,
+  clearStashes,
+  dropStash,
+  listStashes,
+  stashBranch,
+  stashFiles,
+  type StashEntry,
+  type StashFile,
+} from './stashOperations';
 
 interface StashNode {
   kind: 'stash';
@@ -33,6 +42,25 @@ export function askStashBranchName(): Thenable<string | undefined> {
       validateInput: (input) => validateBranchName(input),
     })
     .then((input) => input?.trim() || undefined);
+}
+
+/**
+ * Pop or Apply a stash (GitStashOperations.unstash). Conflicts offer to resolve them; a popped stash that left
+ * conflicts is kept, as git keeps it. Failures are thrown for the caller to report.
+ */
+export async function unstashEntry(
+  source: GitSource,
+  entry: StashEntry,
+  options: { pop: boolean; reinstateIndex: boolean },
+): Promise<void> {
+  if ((await applyStash(source, entry, options)) === 'conflicts') {
+    const message = options.pop ? StashStrings.poppedWithConflicts : StashStrings.unstashedWithConflicts;
+    void vscode.window.showWarningMessage(message, OperationStrings.resolveConflicts).then((answer) => {
+      if (answer === OperationStrings.resolveConflicts) {
+        void vscode.commands.executeCommand('git4code.resolveConflicts');
+      }
+    });
+  }
 }
 
 /**
@@ -144,12 +172,18 @@ export class StashView implements vscode.TreeDataProvider<Node>, vscode.Disposab
     );
   }
 
+  /** Git.Stash.Pop: as in the original, without reinstating the index. */
   async pop(node: Node | undefined): Promise<void> {
-    await this.onStash(StashStrings.pop, node, (stash) => stash.repository.popStash(stash.entry.index));
+    await this.onStash(StashStrings.pop, node, (stash) =>
+      unstashEntry(this.source(stash.repository), stash.entry, { pop: true, reinstateIndex: false }),
+    );
   }
 
+  /** Git.Stash.Apply: as in the original, without reinstating the index. */
   async apply(node: Node | undefined): Promise<void> {
-    await this.onStash(StashStrings.apply, node, (stash) => stash.repository.applyStash(stash.entry.index));
+    await this.onStash(StashStrings.apply, node, (stash) =>
+      unstashEntry(this.source(stash.repository), stash.entry, { pop: false, reinstateIndex: false }),
+    );
   }
 
   async drop(node: Node | undefined): Promise<void> {
@@ -162,7 +196,7 @@ export class StashView implements vscode.TreeDataProvider<Node>, vscode.Disposab
       StashStrings.drop,
     );
     if (answer === StashStrings.drop) {
-      await this.onStash(StashStrings.drop, node, (stash) => stash.repository.dropStash(stash.entry.index));
+      await this.onStash(StashStrings.drop, node, (stash) => dropStash(this.source(stash.repository), stash.entry));
     }
   }
 
@@ -174,7 +208,7 @@ export class StashView implements vscode.TreeDataProvider<Node>, vscode.Disposab
     const branch = await askStashBranchName();
     if (branch) {
       await this.onStash(StashStrings.unstashAsBranch, node, (stash) =>
-        stashBranch(this.source(stash.repository), stash.entry.index, branch),
+        stashBranch(this.source(stash.repository), stash.entry, branch),
       );
     }
   }

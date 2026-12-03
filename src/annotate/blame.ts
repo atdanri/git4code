@@ -82,9 +82,12 @@ export interface BlameRequest {
   root: string;
   /** Path relative to the repository root, with forward slashes. */
   path: string;
-  /** Current text of the file; lines that differ from HEAD are reported as not committed. */
-  contents: string;
-  /** Blames the file as of this revision instead of the given text. */
+  /**
+   * Text of the file as git would read it from disk (encoding and BOM of the file); lines that differ from HEAD
+   * are reported as not committed. Undefined: the file in the working tree.
+   */
+  contents?: string | Uint8Array;
+  /** Blames the file as of this revision instead of the working tree or the given text. */
   revision?: string;
   signal?: AbortSignal;
   options?: BlameOptions;
@@ -101,8 +104,9 @@ export interface BlameOptions {
 }
 
 /**
- * Blames the given text of a file. Like the original (GitAnnotationProvider) whitespace changes are
- * ignored (-w) and movement detection (-M / -C) is off unless the options say otherwise.
+ * Blames a file: as of a revision, as given in `contents`, or as it is in the working tree. Like the original
+ * (GitAnnotationProvider) whitespace changes are ignored (-w) and movement detection (-M / -C) is off unless the
+ * options say otherwise.
  */
 export async function blameFile(request: BlameRequest): Promise<Blame> {
   const output = await execGit(
@@ -110,13 +114,18 @@ export async function blameFile(request: BlameRequest): Promise<Blame> {
     [
       'blame',
       '--porcelain',
+      '--encoding=UTF-8',
       ...(request.options?.ignoreWhitespace === false ? [] : ['-w']),
       ...(request.options?.detectMovementsAcrossFiles
         ? ['-C']
         : request.options?.detectMovementsWithinFile
           ? ['-M']
           : []),
-      ...(request.revision === undefined ? ['--contents', '-'] : [request.revision]),
+      ...(request.revision !== undefined
+        ? [request.revision]
+        : request.contents !== undefined
+          ? ['--contents', '-']
+          : []),
       '--',
       request.path,
     ],

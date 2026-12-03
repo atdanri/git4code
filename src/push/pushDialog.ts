@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { runGit, type GitSource } from '../git/exec';
+import type { GitSource } from '../git/exec';
+import { runNetworkGit } from '../git/networkErrors';
 import { commitsInRange, isProtectedBranch } from '../git/operations';
 import { isValidRefName } from '../git/refNames';
 import { revisionUri } from '../git/revisionUri';
@@ -9,12 +10,10 @@ import { isHash, shortHash } from '../shared/hash';
 import type { CommitFile } from '../shared/logProtocol';
 import type { PushFromWebview, PushState, PushToWebview } from '../shared/pushProtocol';
 import { OperationStrings, PushStrings, Strings } from '../strings';
-import type { API, ForcePushMode, Repository } from '../typings/git';
+import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
 import { escapeHtml, webviewHtml, webviewOptions } from '../util/webviewHtml';
 
-/** ForcePushMode.ForceWithLease; the const enum of the API typings cannot be imported as a value. */
-const FORCE_WITH_LEASE = 1 as unknown as ForcePushMode;
 /** The dialog lists at most this many commits. */
 const MAX_COMMITS = 500;
 
@@ -33,6 +32,53 @@ export async function pushPreview(
   const range = isNew ? ['HEAD', '--not', `--remotes=${remote}`] : [`${remoteRef}..HEAD`];
   const commits = await commitsInRange(source, range, limit + 1);
   return { commits: commits.slice(0, limit), isNew, more: commits.length > limit };
+}
+
+export interface PushOptions {
+  remote: string;
+  /** The local branch. */
+  branch: string;
+  /** The branch on the remote. */
+  target: string;
+  setUpstream: boolean;
+  /**
+   * For a force push: the hash the remote branch had when the dialog showed it, '' if it did not exist.
+   * The push is refused if the remote branch moved since (`--force-with-lease=<target>:<hash>`).
+   */
+  lease?: string;
+  /** Push all tags with the branch (`--tags`). */
+  tags: boolean;
+}
+
+/**
+ * Pushes a branch with full ref names (GitPushOperation). The Git API is used where it has the options,
+ * because it brings its own credential prompt; tags and a lease together with upstream need an own git call.
+ */
+export async function pushBranch(
+  repository: Pick<Repository, 'push' | 'pushRefWithLease'>,
+  source: GitSource,
+  options: PushOptions,
+): Promise<void> {
+  const { remote, branch, target, setUpstream, lease, tags } = options;
+  const refspec = `refs/heads/${branch}:refs/heads/${target}`;
+  if (!tags && lease === undefined) {
+    await repository.push(remote, refspec, setUpstream);
+    return;
+  }
+  const head = await resolveCommit(source, `refs/heads/${branch}`);
+  // pushRefWithLease is missing in older versions of the Git extension and cannot expect a missing branch.
+  if (!tags && !setUpstream && head && lease && typeof repository.pushRefWithLease === 'function') {
+    await repository.pushRefWithLease(remote, target, head, lease);
+    return;
+  }
+  await runNetworkGit(source, [
+    'push',
+    ...(lease === undefined ? [] : [`--force-with-lease=refs/heads/${target}:${lease}`]),
+    ...(setUpstream ? ['--set-upstream'] : []),
+    ...(tags ? ['--tags'] : []),
+    remote,
+    refspec,
+  ]);
 }
 
 function body(): string {
@@ -81,6 +127,8 @@ export function showPushDialog(api: API, extensionUri: vscode.Uri, repository: R
   const name = path.basename(source.root);
   let remote = upstream?.remote ?? (remotes.includes('origin') ? 'origin' : (remotes[0] ?? ''));
   let target = upstream?.name ?? branch;
+  /** The remote branch as the dialog showed it: its hash is the lease of a force push. */
+  let shown = { remote: '', target: '', hash: '' };
 
   const panel = vscode.window.createWebviewPanel(
     'git4code.push',
@@ -97,6 +145,7 @@ export function showPushDialog(api: API, extensionUri: vscode.Uri, repository: R
       const preview = isValidRefName(target)
         ? await pushPreview(source, remote, target, MAX_COMMITS)
         : { commits: [], isNew: false, more: false };
+      shown = { remote, target, hash: (await resolveCommit(source, `refs/remotes/${remote}/${target}`)) ?? '' };
       post({ type: 'state', state: { repository: name, branch, remotes, remote, target, ...preview } });
     } catch (error) {
       void vscode.window.showErrorMessage(`${Strings.pushFailed}: ${errorText(error)}`);
@@ -125,17 +174,22 @@ export function showPushDialog(api: API, extensionUri: vscode.Uri, repository: R
         return;
       }
     }
+    const current = (await resolveCommit(source, `refs/remotes/${remote}/${target}`)) ?? '';
+    const lease = shown.remote === remote && shown.target === target ? shown.hash : current;
     post({ type: 'busy', busy: true });
     try {
       await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title: PushStrings.pushing(targetName) },
         async () => {
-          // A branch without tracked branch starts tracking the target, as the dialog of the original offers.
-          await repository.push(remote, `${branch}:${target}`, !upstream, force ? FORCE_WITH_LEASE : undefined);
-          if (tags) {
-            // The Git API has no option for tags.
-            await runGit(source, ['push', remote, '--tags']);
-          }
+          // Upstream is set only for a target that is new and a branch without tracked branch (GitPushTarget).
+          await pushBranch(repository, source, {
+            remote,
+            branch,
+            target,
+            setUpstream: !upstream && current === '',
+            lease: force ? lease : undefined,
+            tags,
+          });
         },
       );
       panel.dispose();

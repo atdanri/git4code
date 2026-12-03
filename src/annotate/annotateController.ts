@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { emptyRevisionUri } from '../git/revisionUri';
 import { shortHash } from '../shared/hash';
 import { Strings } from '../strings';
-import type { API } from '../typings/git';
+import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
 import { blameFile, isUncommitted, type Blame, type BlameCommit } from './blame';
 
@@ -18,6 +18,8 @@ export interface AnnotationCommitArgs {
 
 const CONTEXT_KEY = 'git4code.annotated';
 const MAX_AUTHOR_LENGTH = 20;
+/** Repository events come in bursts (checkout, pull): the annotations are recomputed once it is over. */
+const REFRESH_DELAY = 300;
 const NBSP = ' ';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -55,6 +57,9 @@ export class AnnotateController implements vscode.Disposable {
   });
   /** Decorations per annotated document (key: document URI). */
   private readonly annotated = new Map<string, vscode.DecorationOptions[]>();
+  /** Per repository root with annotated files: the listener for its changes and the HEAD it was annotated at. */
+  private readonly watched = new Map<string, { listener: vscode.Disposable; head: string }>();
+  private readonly refreshTimers = new Map<string, NodeJS.Timeout>();
   private readonly disposables: vscode.Disposable[];
 
   constructor(private readonly api: API) {
@@ -84,6 +89,16 @@ export class AnnotateController implements vscode.Disposable {
           }
         }
       }),
+      // A file reloaded from disk (checkout, reset, pull) has new lines; a dirty one keeps what it showed.
+      vscode.workspace.onDidChangeTextDocument((event) => {
+        const { document } = event;
+        if (event.contentChanges.length > 0 && !document.isDirty && this.annotatesFile(document)) {
+          const root = this.api.getRepository(document.uri)?.rootUri.fsPath;
+          if (root !== undefined) {
+            this.scheduleRefresh(root);
+          }
+        }
+      }),
       vscode.workspace.onDidCloseTextDocument((document) => {
         this.annotated.delete(document.uri.toString());
       }),
@@ -91,6 +106,12 @@ export class AnnotateController implements vscode.Disposable {
   }
 
   dispose(): void {
+    for (const timer of this.refreshTimers.values()) {
+      clearTimeout(timer);
+    }
+    for (const { listener } of this.watched.values()) {
+      listener.dispose();
+    }
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
@@ -100,6 +121,13 @@ export class AnnotateController implements vscode.Disposable {
   get activeEditorAnnotated(): boolean {
     const editor = vscode.window.activeTextEditor;
     return editor !== undefined && this.annotated.has(editor.document.uri.toString());
+  }
+
+  /** The text in front of every line of an annotated document; undefined: not annotated. */
+  annotationTexts(uri: vscode.Uri): string[] | undefined {
+    return this.annotated
+      .get(uri.toString())
+      ?.map((decoration) => (decoration.renderOptions?.before?.contentText ?? '').replaceAll(NBSP, ' ').trim());
   }
 
   async annotate(): Promise<void> {
@@ -136,7 +164,10 @@ export class AnnotateController implements vscode.Disposable {
     if (!editor) {
       return;
     }
-    const key = editor.document.uri.toString();
+    this.remove(editor.document.uri.toString());
+  }
+
+  private remove(key: string): void {
     this.annotated.delete(key);
     for (const visible of vscode.window.visibleTextEditors) {
       if (visible.document.uri.toString() === key) {
@@ -161,7 +192,77 @@ export class AnnotateController implements vscode.Disposable {
     await vscode.commands.executeCommand('vscode.diff', before, this.api.toGitUri(file, args.hash), title);
   }
 
-  private async annotateDocument(document: vscode.TextDocument): Promise<void> {
+  private annotatesFile(document: vscode.TextDocument): boolean {
+    return document.uri.scheme === 'file' && this.annotated.has(document.uri.toString());
+  }
+
+  private static headOf(repository: Repository): string {
+    const head = repository.state.HEAD;
+    return `${head?.name ?? ''}\n${head?.commit ?? ''}`;
+  }
+
+  /**
+   * GitAnnotationsListener: a change of the repository (commit, pull, checkout, reset) makes the annotations of its
+   * files outdated. vscode.git also reports every change of a file; only a moved HEAD counts here.
+   */
+  private watch(repository: Repository): void {
+    const root = repository.rootUri.fsPath;
+    if (this.watched.has(root)) {
+      return;
+    }
+    const listener = repository.state.onDidChange(() => {
+      const watched = this.watched.get(root);
+      const head = AnnotateController.headOf(repository);
+      if (watched && watched.head !== head) {
+        watched.head = head;
+        this.scheduleRefresh(root);
+      }
+    });
+    this.watched.set(root, { listener, head: AnnotateController.headOf(repository) });
+  }
+
+  private scheduleRefresh(root: string): void {
+    clearTimeout(this.refreshTimers.get(root));
+    this.refreshTimers.set(
+      root,
+      setTimeout(() => {
+        this.refreshTimers.delete(root);
+        void this.refresh(root);
+      }, REFRESH_DELAY),
+    );
+  }
+
+  /** Annotates the annotated files of the repository again; stops watching it if there are none left. */
+  private async refresh(root: string): Promise<void> {
+    const documents = vscode.workspace.textDocuments.filter(
+      (document) => this.annotatesFile(document) && this.api.getRepository(document.uri)?.rootUri.fsPath === root,
+    );
+    if (documents.length === 0) {
+      this.watched.get(root)?.listener.dispose();
+      this.watched.delete(root);
+      return;
+    }
+    await Promise.all(documents.map((document) => this.annotateDocument(document, true)));
+  }
+
+  /**
+   * The text git blames instead of the file on disk: only needed for unsaved changes. git compares bytes, so the text
+   * goes back into the encoding of the file, BOM included; else line 1 of a file with BOM and every line with other
+   * than ASCII characters of a file that is not UTF-8 would count as changed.
+   */
+  private static async unsavedContents(document: vscode.TextDocument): Promise<string | Uint8Array | undefined> {
+    if (document.uri.scheme !== 'file' || !document.isDirty) {
+      return undefined;
+    }
+    try {
+      return await vscode.workspace.encode(document.getText(), { encoding: document.encoding });
+    } catch {
+      return document.getText();
+    }
+  }
+
+  /** `quiet`: an automatic refresh; on failure the annotations are removed instead of reporting an error. */
+  private async annotateDocument(document: vscode.TextDocument, quiet = false): Promise<void> {
     // A document of the Git extension shows a file as of a revision; the revision is in its query.
     const revision = document.uri.scheme === 'git' ? revisionOf(document.uri) : undefined;
     const fileUri = document.uri.scheme === 'git' ? vscode.Uri.file(document.uri.fsPath) : document.uri;
@@ -176,13 +277,13 @@ export class AnnotateController implements vscode.Disposable {
     try {
       blame = await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Window, title: Strings.annotating },
-        () => {
+        async () => {
           const config = vscode.workspace.getConfiguration('git4code.annotate', document.uri);
           return blameFile({
             gitPath: this.api.git.path,
             root,
             path: relativePath,
-            contents: document.getText(),
+            contents: revision === undefined ? await AnnotateController.unsavedContents(document) : undefined,
             revision,
             options: {
               ignoreWhitespace: config.get<boolean>('ignoreWhitespaces'),
@@ -193,11 +294,20 @@ export class AnnotateController implements vscode.Disposable {
         },
       );
     } catch (error) {
-      const detail = errorText(error);
-      void vscode.window.showErrorMessage(`${Strings.annotateFailed}: ${detail}`);
+      if (quiet) {
+        this.remove(document.uri.toString());
+      } else {
+        void vscode.window.showErrorMessage(`${Strings.annotateFailed}: ${errorText(error)}`);
+      }
       return;
     }
+    if (quiet && !this.annotated.has(document.uri.toString())) {
+      return; // closed in the meantime
+    }
     this.annotated.set(document.uri.toString(), this.decorations(blame, root, document.lineCount));
+    if (revision === undefined) {
+      this.watch(repository);
+    }
     for (const editor of vscode.window.visibleTextEditors) {
       this.apply(editor);
     }

@@ -5,9 +5,10 @@ import * as path from 'node:path';
 import {
   changedFilesAgainst,
   checkoutAndRebase,
-  checkoutRemoteBranch,
-  forceCheckout,
+  checkoutNewBranch,
+  checkoutRef,
   loadBranches,
+  planRemoteCheckout,
   recentBranches,
   renameBranch,
   smartCheckout,
@@ -135,13 +136,19 @@ suite('Branch operations', () => {
   });
 
   test('checks out a remote branch as a tracking local branch', async () => {
-    assert.strictEqual(await checkoutRemoteBranch(source, 'origin/feature'), 'feature');
+    assert.deepStrictEqual(await planRemoteCheckout(source, 'origin/feature'), {
+      kind: 'create',
+      local: 'feature',
+      remoteRef: 'refs/remotes/origin/feature',
+    });
+    await checkoutNewBranch(source, 'feature', 'refs/remotes/origin/feature');
     assert.strictEqual(await currentBranch(), 'feature');
     const feature = (await loadBranches(source)).find((branch) => branch.name === 'feature');
     assert.strictEqual(feature?.upstream?.name, 'origin/feature');
-    // With the local branch in place, the same action just switches to it.
+    // With the local branch in place and without own commits, it is reset to the remote branch.
     await git('checkout', '-q', 'main');
-    assert.strictEqual(await checkoutRemoteBranch(source, 'origin/feature'), 'feature');
+    assert.strictEqual((await planRemoteCheckout(source, 'origin/feature')).kind, 'reset');
+    await checkoutNewBranch(source, 'feature', 'refs/remotes/origin/feature', { reset: true });
     assert.strictEqual(await currentBranch(), 'feature');
   });
 
@@ -179,7 +186,7 @@ suite('Branch operations', () => {
 
     await write('a.txt', 'modified\n');
     await assert.rejects(git('checkout', 'main'));
-    await forceCheckout(source, 'main');
+    await checkoutRef(source, 'main', { force: true });
     assert.strictEqual(await currentBranch(), 'main');
     assert.strictEqual(await read('a.txt'), 'a\nlocal\n');
   });
@@ -192,7 +199,7 @@ suite('Branch operations', () => {
   });
 
   test('checks out a branch and rebases it onto the current one', async () => {
-    await checkoutRemoteBranch(source, 'origin/feature');
+    await checkoutNewBranch(source, 'feature', 'refs/remotes/origin/feature');
     await git('checkout', '-q', 'main');
     await checkoutAndRebase(source, 'feature', 'main');
     assert.strictEqual(await currentBranch(), 'feature');

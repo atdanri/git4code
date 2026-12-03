@@ -56,9 +56,13 @@ export interface LogCommit {
   authorEmail: string;
   /** Author time in seconds since the epoch. */
   authorTime: number;
+  /** Commit time in seconds since the epoch: the order of the log (--date-order). */
+  commitTime: number;
   subject: string;
   /** Refs that point to this commit. */
   refs: LogRef[];
+  /** File history: the path of the file in this commit, relative to the repository root (it differs before a rename). */
+  path?: string;
 }
 
 export interface LogFilters {

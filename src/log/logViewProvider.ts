@@ -447,7 +447,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         sources
           // A repository that is missing in the cursor has been shown completely.
           .filter((source) => !cursor || source.root in cursor)
-          .map((source) => this.loadPage(source, filters, cursor?.[source.root] ?? 0, signal)),
+          .map((source) => this.loadPage(source, filters, cursor?.[source.root], signal)),
       );
       this.post({ type: 'commits', request, first: cursor === undefined, ...mergeRepositoryPages(pages) });
       // Git.Log.HighlightCherryPickedCommits: only meaningful for the log of another branch.
@@ -467,18 +467,19 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     }
   }
 
-  /** The page of one repository; empty if the filters leave nothing of it. */
+  /** The page of one repository; empty if the filters leave nothing of it. `cursor` undefined: the first page. */
   private async loadPage(
     source: GitSource,
     filters: LogFilters,
-    skip: number,
+    cursor: number | undefined,
     signal: AbortSignal,
   ): Promise<RepositoryPage> {
+    const skip = Math.max(0, cursor ?? 0);
     const paths = repositoryPaths(source.root, filters.paths);
     if (!paths) {
       return { root: source.root, skip, commits: [] };
     }
-    const page = await loadCommits(source, { ...filters, paths }, Math.max(0, skip), LOG_PAGE_SIZE, signal);
+    const page = await loadCommits(source, { ...filters, paths }, skip, LOG_PAGE_SIZE, signal, cursor === undefined);
     return { root: source.root, skip, ...page };
   }
 

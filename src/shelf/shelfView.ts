@@ -221,7 +221,8 @@ export class ShelfView implements vscode.TreeDataProvider<Node>, vscode.TextDocu
     if (!shelf) {
       return '';
     }
-    return shelvedFileContent({ gitPath: this.api.git.path, root: shelf.root }, shelf, file);
+    const content = await shelvedFileContent({ gitPath: this.api.git.path, root: shelf.root }, shelf, file);
+    return content ?? ShelfStrings.binaryContent;
   }
 
   /** Opens the patch of the shelf. */

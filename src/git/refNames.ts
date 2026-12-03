@@ -28,6 +28,25 @@ export function validateTagName(input: string, existing: ReadonlySet<string> = n
   return existing.has(name) ? BranchStrings.errorTagExists(name) : undefined;
 }
 
+/** Other names a new branch name must not clash with (GitBranchValidator). */
+export interface BranchNameConflicts {
+  /** Short names of the remote branches: `origin/main`. */
+  remoteBranches?: ReadonlySet<string>;
+  /** Directories of the local branches: `feature` for `feature/x` (see `branchDirectories`). */
+  directories?: ReadonlySet<string>;
+}
+
+/** The directories the names of branches contain: `a` and `a/b` for `a/b/c`. */
+export function branchDirectories(names: Iterable<string>): Set<string> {
+  const directories = new Set<string>();
+  for (const name of names) {
+    for (let slash = name.indexOf('/'); slash > 0; slash = name.indexOf('/', slash + 1)) {
+      directories.add(name.slice(0, slash));
+    }
+  }
+  return directories;
+}
+
 /**
  * The validation message for a new branch name, or undefined if it is fine.
  * `existing` are the names of the local branches; `unchanged` is the current name when a branch is renamed.
@@ -36,16 +55,26 @@ export function validateBranchName(
   input: string,
   existing: ReadonlySet<string> = new Set(),
   unchanged?: string,
+  conflicts: BranchNameConflicts = {},
 ): string | undefined {
   const name = input.trim();
   if (name === '') {
     return BranchStrings.errorNameEmpty;
   }
-  if (name === 'HEAD') {
+  if (name.toUpperCase() === 'HEAD') {
     return BranchStrings.errorNameHead;
   }
   if (!isValidRefName(name)) {
     return BranchStrings.errorNameInvalid(name);
   }
-  return name !== unchanged && existing.has(name) ? BranchStrings.errorNameExists(name) : undefined;
+  if (name === unchanged) {
+    return undefined;
+  }
+  if (existing.has(name)) {
+    return BranchStrings.errorNameExists(name);
+  }
+  if (conflicts.remoteBranches?.has(name)) {
+    return BranchStrings.errorNameClashesWithRemote(name);
+  }
+  return conflicts.directories?.has(name) ? BranchStrings.errorNameClashesWithDirectory(name) : undefined;
 }

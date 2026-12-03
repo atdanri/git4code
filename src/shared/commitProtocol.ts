@@ -48,9 +48,15 @@ export type FromWebview =
   | { type: 'showDiff'; ids: string[] }
   | { type: 'jumpToSource'; ids: string[] }
   | { type: 'rollback'; ids: string[] }
-  | { type: 'amend'; enabled: boolean }
+  /** `ids`: the included changes; their repositories decide which commit message is loaded. */
+  | { type: 'amend'; enabled: boolean; ids: string[] }
   | { type: 'commit'; ids: string[]; message: string; amend: boolean; push: boolean };
 
 export function changeId(repo: string, path: string): string {
   return `${repo}\n${path}`;
+}
+
+/** Id of an unversioned file whose path also has a tracked change (an index deletion after `git rm --cached`). */
+export function unversionedId(repo: string, path: string): string {
+  return `${changeId(repo, path)}\nunversioned`;
 }

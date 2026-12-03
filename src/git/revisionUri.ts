@@ -29,11 +29,23 @@ export async function existsInRevision(source: GitSource, file: vscode.Uri, ref:
   }
 }
 
+/** The commit a ref points to now, or undefined if it names none (e.g. the parent of a root commit). */
+async function resolveCommit(source: GitSource, ref: string): Promise<string | undefined> {
+  try {
+    return (await runGit(source, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim();
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The document of the file in a revision for one side of a diff. A file that does not exist there
  * (added, deleted, the parent of a root commit) is shown as empty: the Git extension cannot open it.
+ * The URI names the commit, not the ref: VS Code keeps a loaded document by its URI, so a branch name
+ * (`refs/remotes/origin/main`, `HEAD`) would keep showing the content from before a fetch or commit.
  */
 export async function revisionUri(api: API, root: string, file: vscode.Uri, ref: string): Promise<vscode.Uri> {
   const source = { gitPath: api.git.path, root };
-  return (await existsInRevision(source, file, ref)) ? api.toGitUri(file, ref) : emptyRevisionUri(file);
+  const commit = await resolveCommit(source, ref);
+  return commit && (await existsInRevision(source, file, commit)) ? api.toGitUri(file, commit) : emptyRevisionUri(file);
 }

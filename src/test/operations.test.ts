@@ -206,8 +206,8 @@ suite('Repository operations', () => {
   test('matches protected branch patterns', () => {
     assert.strictEqual(isProtectedBranch('main', ['main', 'master']), true);
     assert.strictEqual(isProtectedBranch('maintenance', ['main']), false);
-    assert.strictEqual(isProtectedBranch('release/1.2', ['release/*']), true);
-    assert.strictEqual(isProtectedBranch('feature/x', ['release/*', 'main']), false);
+    assert.strictEqual(isProtectedBranch('release/1.2', ['release/.*']), true);
+    assert.strictEqual(isProtectedBranch('feature/x', ['release/.*', 'main']), false);
     assert.strictEqual(isProtectedBranch('a.b', ['a?b']), false);
     assert.strictEqual(isProtectedBranch('anything', []), false);
   });

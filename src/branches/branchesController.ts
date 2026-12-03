@@ -2,9 +2,17 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { GitSource } from '../git/exec';
 import { currentRepository, gitSource, pickRepository, repositoryKey } from '../git/gitApi';
-import { commitsInRange } from '../git/operations';
-import { refNames, validateBranchName, validateTagName } from '../git/refNames';
+import { commitsInRange, isProtectedBranch } from '../git/operations';
+import { preserveLocalChanges } from '../git/preserveChanges';
+import {
+  branchDirectories,
+  refNames,
+  validateBranchName,
+  validateTagName,
+  type BranchNameConflicts,
+} from '../git/refNames';
 import { emptyRevisionUri, revisionUri } from '../git/revisionUri';
+import { resolveCommit } from '../log/logLoader';
 import { shortHash } from '../shared/hash';
 import {
   BranchStrings,
@@ -17,28 +25,32 @@ import {
 import type { API, Repository } from '../typings/git';
 import { errorText, runOperation, separator, withProgress } from '../util/ui';
 import {
+  branchTip,
   changedFilesAgainst,
   checkoutAndRebase,
-  checkoutRemoteBranch,
-  forceCheckout,
+  deleteRemoteBranch,
+  checkoutNewBranch,
+  checkoutProblem,
+  checkoutRef,
   loadBranches,
+  planRemoteCheckout,
   recentBranches,
   renameBranch,
+  restoreBranch,
   smartCheckout,
   type BranchInfo,
 } from './branchOperations';
+import { currentTrackedBranch, pickUpdateMethod, updateBranch, type UpdateMethod } from './update';
 
 interface ActionItem extends vscode.QuickPickItem {
   run?: () => Promise<unknown>;
 }
 
-/** Checkout failed because local changes would be overwritten. */
-function isDirtyWorkTree(error: unknown): boolean {
-  const details = error as { gitErrorCode?: string; stderr?: string; message?: string };
-  return (
-    details.gitErrorCode === 'DirtyWorkTree' ||
-    /would be overwritten|commit your changes or stash them/i.test(`${details.stderr ?? ''}${details.message ?? ''}`)
-  );
+/** The names a new branch name must not take (GitBranchValidator). */
+interface BranchNames {
+  /** The local branches. */
+  existing: ReadonlySet<string>;
+  conflicts: BranchNameConflicts;
 }
 
 function trackingDescription(branch: BranchInfo): string {
@@ -225,14 +237,13 @@ export class BranchesController implements vscode.Disposable {
     if (!target) {
       return;
     }
-    const existing = new Set(
-      (await loadBranches(this.source(target)))
-        .filter((branch) => branch.kind === 'local')
-        .map((branch) => branch.name),
-    );
-    const name = await this.askBranchName(BranchStrings.createNewBranch, '', existing);
+    const source = this.source(target);
+    const name = await this.askBranchName(BranchStrings.createNewBranch, '', await this.branchNames(source));
     if (name) {
-      await runOperation(BranchStrings.newBranch, target, () => target.createBranch(name, true, from));
+      // GitCheckoutOperation with a new branch: `checkout -b <name> <from> --`, tracking a remote branch.
+      await this.runCheckout(target, BranchStrings.newBranch, (force) =>
+        checkoutNewBranch(source, name, from ?? 'HEAD', { force }),
+      );
     }
   }
 
@@ -280,8 +291,9 @@ export class BranchesController implements vscode.Disposable {
       items.push(
         ...onCurrent.map((onto) =>
           action(BranchStrings.checkoutAndRebaseOnto(`'${onto}'`), () =>
+            // HEAD instead of the name, which the Git extension may not have updated yet.
             runOperation(BranchStrings.checkoutAndRebaseOnto(onto), repository, () =>
-              checkoutAndRebase(source, name, onto),
+              checkoutAndRebase(source, name, 'HEAD'),
             ),
           ),
         ),
@@ -315,7 +327,9 @@ export class BranchesController implements vscode.Disposable {
         items.push(
           ...onCurrent.map((onto) =>
             action(BranchStrings.rebaseOnto(`'${onto}'`, quoted), () =>
-              runOperation(BranchStrings.rebaseOnto(onto, name), repository, () => repository.rebase(branch.ref)),
+              runOperation(BranchStrings.rebaseOnto(onto, name), repository, () =>
+                preserveLocalChanges(source, BranchStrings.rebaseOnto(onto, name), () => repository.rebase(branch.ref)),
+              ),
             ),
           ),
         );
@@ -323,7 +337,9 @@ export class BranchesController implements vscode.Disposable {
       items.push(
         ...onCurrent.map((into) =>
           action(BranchStrings.mergeInto(quoted, `'${into}'`), () =>
-            runOperation(BranchStrings.mergeInto(name, into), repository, () => repository.merge(branch.ref)),
+            runOperation(BranchStrings.mergeInto(name, into), repository, () =>
+              preserveLocalChanges(source, BranchStrings.mergeInto(name, into), () => repository.merge(branch.ref)),
+            ),
           ),
         ),
       );
@@ -353,21 +369,21 @@ export class BranchesController implements vscode.Disposable {
       );
     }
     if (branch.kind === 'remote') {
-      const slash = name.indexOf('/');
-      const remote = name.slice(0, slash);
-      const remoteBranch = name.slice(slash + 1);
-      const pull = (label: string, integrate: () => Promise<void>): ActionItem =>
+      const remote = name.slice(0, name.indexOf('/'));
+      // GitPullBranchAction: the update process with the remote branch as the source.
+      const pull = (label: string, method: UpdateMethod): ActionItem =>
         action(label, () =>
           runOperation(label, repository, async () => {
-            await repository.fetch(remote, remoteBranch);
-            await integrate();
+            if (!(await updateBranch(repository, source, { remote, ref: branch.ref }, method, label))) {
+              void vscode.window.showInformationMessage(OperationStrings.nothingToUpdate);
+            }
           }),
         );
       items.push(
         separator(),
         ...onCurrent.flatMap((into) => [
-          pull(BranchStrings.pullUsingRebase(`'${into}'`), () => repository.rebase(branch.ref)),
-          pull(BranchStrings.pullUsingMerge(`'${into}'`), () => repository.merge(branch.ref)),
+          pull(BranchStrings.pullUsingRebase(`'${into}'`), 'rebase'),
+          pull(BranchStrings.pullUsingMerge(`'${into}'`), 'merge'),
         ]),
       );
     }
@@ -380,63 +396,166 @@ export class BranchesController implements vscode.Disposable {
     return items;
   }
 
-  private async checkout(repository: Repository, branch: BranchInfo, force = false): Promise<void> {
+  /**
+   * Runs a checkout as GitCheckoutOperation does: untracked files in the way are an error that lists them;
+   * local changes in the way offer Smart Checkout and Force Checkout. `run(force)` does the checkout.
+   */
+  private async runCheckout(
+    repository: Repository,
+    title: string,
+    run: (force: boolean) => Promise<unknown>,
+  ): Promise<void> {
     const source = this.source(repository);
-    const checkout = (): Promise<unknown> => {
-      if (branch.kind === 'remote') {
-        return checkoutRemoteBranch(source, branch.name, force);
-      }
-      // A tag is checked out as a detached HEAD.
-      const target = branch.kind === 'tag' ? branch.ref : branch.name;
-      return force ? forceCheckout(source, target) : repository.checkout(target);
-    };
+    const name = title.replace('…', '');
+    let failure: unknown;
     try {
-      await withProgress(BranchStrings.checkout, checkout);
+      await withProgress(name, () => run(false));
     } catch (error) {
-      if (force || !isDirtyWorkTree(error)) {
-        void vscode.window.showErrorMessage(`${BranchStrings.checkoutFailed}: ${errorText(error)}`);
-      } else {
-        // GitSmartOperationDialog: local changes are in the way of the checkout.
-        const answer = await vscode.window.showWarningMessage(
-          BranchStrings.checkoutProblem,
-          { modal: true, detail: `${BranchStrings.smartCheckoutDetail}\n\n${errorText(error)}` },
-          BranchStrings.smartCheckout,
-          BranchStrings.forceCheckout,
-        );
-        if (answer === BranchStrings.smartCheckout) {
-          await runOperation(BranchStrings.smartCheckout, repository, () => smartCheckout(source, checkout));
-        } else if (answer === BranchStrings.forceCheckout) {
-          await this.checkout(repository, branch, true);
-        }
-      }
+      failure = error;
     } finally {
       await repository.status().catch(() => undefined);
     }
-  }
-
-  /** Git.CheckoutFromInput: checks out whatever the user names (tag, hash, branch). */
-  private async checkoutTagOrRevision(repository: Repository): Promise<void> {
-    const revision = await vscode.window.showInputBox({
-      title: BranchStrings.checkoutTitle,
-      prompt: BranchStrings.checkoutPrompt,
-      // A leading dash would be read as an option by git, e.g. --force.
-      validateInput: (input) =>
-        input.trim().startsWith('-') ? OperationStrings.unknownRevision(input.trim()) : undefined,
-    });
-    if (revision?.trim() && !revision.trim().startsWith('-')) {
-      await runOperation(BranchStrings.checkout, repository, () => repository.checkout(revision.trim()));
+    if (failure === undefined) {
+      return;
+    }
+    const problem = checkoutProblem(failure);
+    if (problem?.kind === 'untracked') {
+      void vscode.window.showErrorMessage(BranchStrings.untrackedFilesPreventCheckout, {
+        modal: true,
+        detail: BranchStrings.untrackedFilesMoveOrCommit(problem.files.join('\n')),
+      });
+    } else if (problem?.kind === 'localChanges') {
+      // GitSmartOperationDialog: local changes are in the way of the checkout.
+      const answer = await vscode.window.showWarningMessage(
+        BranchStrings.checkoutProblem,
+        { modal: true, detail: `${BranchStrings.smartCheckoutDetail}\n\n${problem.files.join('\n')}` },
+        BranchStrings.smartCheckout,
+        BranchStrings.forceCheckout,
+      );
+      if (answer === BranchStrings.smartCheckout) {
+        await runOperation(BranchStrings.smartCheckout, repository, () => smartCheckout(source, () => run(false)));
+      } else if (answer === BranchStrings.forceCheckout) {
+        await runOperation(BranchStrings.forceCheckout, repository, () => run(true));
+      }
+    } else {
+      void vscode.window.showErrorMessage(`${BranchStrings.checkoutFailed}: ${errorText(failure)}`);
     }
   }
 
-  /** Update: fast-forwards the branch to its tracked branch; the current branch is pulled. */
+  private async checkout(repository: Repository, branch: BranchInfo): Promise<void> {
+    const source = this.source(repository);
+    if (branch.kind !== 'remote') {
+      // A tag is checked out as a detached HEAD.
+      const detach = branch.kind === 'tag';
+      await this.runCheckout(repository, BranchStrings.checkout, (force) =>
+        checkoutRef(source, detach ? branch.ref : branch.name, { force, detach }),
+      );
+      return;
+    }
+    let plan;
+    try {
+      plan = await planRemoteCheckout(source, branch.name);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`${BranchStrings.checkoutFailed}: ${errorText(error)}`);
+      return;
+    }
+    const { local, remoteRef } = plan;
+    const checkoutAs = (name: string, reset: boolean): Promise<void> =>
+      this.runCheckout(repository, BranchStrings.checkout, (force) =>
+        checkoutNewBranch(source, name, remoteRef, { reset, force }),
+      );
+    switch (plan.kind) {
+      case 'create':
+        await checkoutAs(local, false);
+        break;
+      case 'reset':
+        await checkoutAs(local, true);
+        break;
+      case 'trackingConflict': {
+        // The local branch of that name tracks another branch: the user chooses another name.
+        const name = await this.askBranchName(
+          BranchStrings.checkoutRef(branch.name),
+          local,
+          await this.branchNames(source),
+        );
+        if (name) {
+          await checkoutAs(name, false);
+        }
+        break;
+      }
+      case 'localHasCommits': {
+        const answer = await vscode.window.showWarningMessage(
+          BranchStrings.localHasMoreCommits(local, branch.name),
+          { modal: true },
+          BranchStrings.rebaseOntoRemote,
+          BranchStrings.dropLocalCommits,
+        );
+        if (answer === BranchStrings.rebaseOntoRemote) {
+          await runOperation(BranchStrings.rebaseOntoRemote, repository, () =>
+            checkoutAndRebase(source, local, remoteRef),
+          );
+        } else if (answer === BranchStrings.dropLocalCommits) {
+          await checkoutAs(local, true);
+        }
+        break;
+      }
+    }
+  }
+
+  /** Git.CheckoutFromInput: checks out whatever the user names (tag, hash, branch) as a detached HEAD. */
+  private async checkoutTagOrRevision(repository: Repository): Promise<void> {
+    const source = this.source(repository);
+    const input = await vscode.window.showInputBox({
+      title: BranchStrings.checkoutTitle,
+      prompt: BranchStrings.checkoutPrompt,
+      // A leading dash would be read as an option by git, e.g. --force.
+      validateInput: (value) =>
+        value.trim().startsWith('-') ? OperationStrings.unknownRevision(value.trim()) : undefined,
+    });
+    const revision = input?.trim();
+    if (!revision) {
+      return;
+    }
+    if (revision.startsWith('-') || !(await resolveCommit(source, revision))) {
+      void vscode.window.showErrorMessage(
+        `${BranchStrings.checkoutFailed}: ${OperationStrings.unknownRevision(revision)}`,
+      );
+      return;
+    }
+    await this.runCheckout(repository, BranchStrings.checkout, (force) =>
+      checkoutRef(source, revision, { force, detach: true }),
+    );
+  }
+
+  /**
+   * Update: the current branch goes through the update process with the configured method; another branch
+   * is fast-forwarded to its tracked branch by a fetch.
+   */
   private async update(repository: Repository, branch: BranchInfo): Promise<void> {
     const upstream = branch.upstream;
     if (!upstream) {
       return;
     }
-    await runOperation(BranchStrings.update, repository, () =>
-      branch.current ? repository.pull() : repository.fetch(upstream.remote, `${upstream.branch}:${branch.name}`),
-    );
+    const source = this.source(repository);
+    if (!branch.current) {
+      await runOperation(BranchStrings.update, repository, () =>
+        repository.fetch(upstream.remote, `refs/heads/${upstream.branch}:refs/heads/${branch.name}`),
+      );
+      return;
+    }
+    const method = await pickUpdateMethod();
+    if (!method) {
+      return;
+    }
+    await runOperation(BranchStrings.update, repository, async () => {
+      const { target } = await currentTrackedBranch(source);
+      if (!target) {
+        throw new Error(OperationStrings.noTrackedBranch(path.basename(source.root)));
+      }
+      if (!(await updateBranch(repository, source, target, method, BranchStrings.update))) {
+        void vscode.window.showInformationMessage(OperationStrings.nothingToUpdate);
+      }
+    });
   }
 
   /** Push: the Push dialog for the current branch; another branch is pushed to its tracked branch after asking. */
@@ -452,23 +571,39 @@ export class BranchesController implements vscode.Disposable {
       return;
     }
     const target = branch.upstream?.name ?? `${remote}/${branch.name}`;
+    const targetBranch = branch.upstream?.branch ?? branch.name;
     const answer = await vscode.window.showInformationMessage(pushConfirmation(target), { modal: true }, Strings.push);
     if (answer === Strings.push) {
+      // Upstream is set only for a branch without one that is new on the remote (GitPushTarget).
+      const isNew =
+        (await resolveCommit(this.source(repository), `refs/remotes/${remote}/${targetBranch}`)) === undefined;
       await runOperation(Strings.push, repository, () =>
-        repository.push(remote, `${branch.name}:${branch.upstream?.branch ?? branch.name}`, !branch.upstream),
+        repository.push(remote, `refs/heads/${branch.name}:refs/heads/${targetBranch}`, !branch.upstream && isNew),
       );
     }
   }
 
   private async rename(repository: Repository, branch: BranchInfo): Promise<void> {
     const source = this.source(repository);
-    const existing = new Set(
-      (await loadBranches(source)).filter((other) => other.kind === 'local').map((other) => other.name),
-    );
-    const name = await this.askBranchName(BranchStrings.renameBranch(branch.name), branch.name, existing);
-    if (name && name !== branch.name) {
-      await runOperation(BranchStrings.rename, repository, () => renameBranch(source, branch.name, name));
+    const names = await this.branchNames(source);
+    const title = BranchStrings.renameBranch(branch.name);
+    const name = await this.askBranchName(title, branch.name, names, branch.name);
+    if (!name || name === branch.name) {
+      return;
     }
+    // The Unset upstream branch checkbox of the dialog, offered for a branch that has one.
+    let unsetUpstream = false;
+    if (branch.upstream) {
+      const picked = await vscode.window.showQuickPick(
+        [{ label: BranchStrings.unsetUpstream, description: branch.upstream.name }],
+        { title, canPickMany: true },
+      );
+      if (!picked) {
+        return;
+      }
+      unsetUpstream = picked.length > 0;
+    }
+    await runOperation(BranchStrings.rename, repository, () => renameBranch(source, branch.name, name, unsetUpstream));
   }
 
   private async delete(repository: Repository, branch: BranchInfo): Promise<void> {
@@ -484,29 +619,83 @@ export class BranchesController implements vscode.Disposable {
         BranchStrings.delete,
       );
       if (answer === BranchStrings.delete) {
-        const slash = branch.name.indexOf('/');
-        await runOperation(BranchStrings.delete, repository, () =>
-          repository.push(branch.name.slice(0, slash), `:${branch.name.slice(slash + 1)}`),
-        );
+        await this.deleteRemoteBranch(repository, branch.name);
       }
       return;
     }
+    const source = this.source(repository);
+    const tip = await branchTip(source, branch.name).catch(() => undefined);
+    if (await this.deleteLocalBranch(repository, branch.name)) {
+      await repository.status().catch(() => undefined);
+      if (tip?.hash) {
+        void this.notifyDeleted(repository, branch.name, tip);
+      }
+    }
+  }
+
+  /** Deletes a local branch; one that is not fully merged only after asking. Returns whether it was deleted. */
+  private async deleteLocalBranch(repository: Repository, name: string): Promise<boolean> {
     try {
-      await repository.deleteBranch(branch.name, false);
+      await repository.deleteBranch(name, false);
+      return true;
     } catch (error) {
       if (!/not fully merged/i.test(errorText(error) + ((error as { stderr?: string }).stderr ?? ''))) {
         void vscode.window.showErrorMessage(`${BranchStrings.delete}: ${errorText(error)}`);
-        return;
-      }
-      const answer = await vscode.window.showWarningMessage(
-        deleteBranchConfirmation(branch.name, false),
-        { modal: true, detail: BranchStrings.notFullyMerged },
-        BranchStrings.delete,
-      );
-      if (answer === BranchStrings.delete) {
-        await runOperation(BranchStrings.delete, repository, () => repository.deleteBranch(branch.name, true));
+        return false;
       }
     }
+    const answer = await vscode.window.showWarningMessage(
+      deleteBranchConfirmation(name, false),
+      { modal: true, detail: BranchStrings.notFullyMerged },
+      BranchStrings.delete,
+    );
+    if (answer !== BranchStrings.delete) {
+      return false;
+    }
+    try {
+      await repository.deleteBranch(name, true);
+      return true;
+    } catch (error) {
+      void vscode.window.showErrorMessage(`${BranchStrings.delete}: ${errorText(error)}`);
+      return false;
+    }
+  }
+
+  /**
+   * GitDeleteBranchOperation: the notification about a deleted branch offers Restore and, if no other local
+   * branch tracks its remote branch and that one is not protected, Delete Tracked Branch.
+   */
+  private async notifyDeleted(
+    repository: Repository,
+    name: string,
+    tip: { hash: string; upstream: string },
+  ): Promise<void> {
+    const source = this.source(repository);
+    const branches = await loadBranches(source).catch(() => []);
+    const tracked = branches.find((other) => other.kind === 'remote' && other.name === tip.upstream);
+    const protectedPatterns = vscode.workspace
+      .getConfiguration('git4code.push', repository.rootUri)
+      .get<string[]>('protectedBranches', ['main', 'master']);
+    const canDeleteTracked =
+      tracked !== undefined &&
+      !branches.some((other) => other.kind === 'local' && other.upstream?.name === tip.upstream) &&
+      !isProtectedBranch(tip.upstream.slice(tip.upstream.indexOf('/') + 1), protectedPatterns);
+    const answer = await vscode.window.showInformationMessage(
+      BranchStrings.deletedBranch(name),
+      BranchStrings.restore,
+      ...(canDeleteTracked ? [BranchStrings.deleteTrackedBranch] : []),
+    );
+    if (answer === BranchStrings.restore) {
+      await runOperation(BranchStrings.couldNotRestore(name), repository, () => restoreBranch(source, name, tip.hash));
+    } else if (answer === BranchStrings.deleteTrackedBranch) {
+      await this.deleteRemoteBranch(repository, tip.upstream);
+    }
+  }
+
+  private async deleteRemoteBranch(repository: Repository, remoteBranch: string): Promise<void> {
+    await runOperation(BranchStrings.delete, repository, () =>
+      deleteRemoteBranch(repository, this.source(repository), remoteBranch),
+    );
   }
 
   /** Compare with Current: the commits that only one of the two branches contains; a commit opens in the log. */
@@ -579,15 +768,31 @@ export class BranchesController implements vscode.Disposable {
     }
   }
 
-  private askBranchName(title: string, value: string, existing: ReadonlySet<string>): Thenable<string | undefined> {
+  /** Asks for a branch name; `unchanged` is the current name when a branch is renamed. */
+  private askBranchName(
+    title: string,
+    value: string,
+    names: BranchNames,
+    unchanged?: string,
+  ): Thenable<string | undefined> {
     return vscode.window
       .showInputBox({
         title,
         prompt: Strings.logNewBranchName,
         value,
-        validateInput: (input) => validateBranchName(input, existing, value),
+        validateInput: (input) => validateBranchName(input, names.existing, unchanged, names.conflicts),
       })
       .then((input) => input?.trim() || undefined);
+  }
+
+  private async branchNames(source: GitSource): Promise<BranchNames> {
+    const branches = await loadBranches(source);
+    const names = (kind: BranchInfo['kind']): string[] =>
+      branches.filter((branch) => branch.kind === kind).map((branch) => branch.name);
+    return {
+      existing: new Set(names('local')),
+      conflicts: { remoteBranches: new Set(names('remote')), directories: branchDirectories(names('local')) },
+    };
   }
 
   private source(repository: Repository): GitSource {

@@ -1,28 +1,13 @@
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { runGit, type GitSource } from '../git/exec';
 import { pickRepository } from '../git/gitApi';
+import { isRebaseInProgress } from '../git/operations';
 import { OperationStrings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
 
 export type ConflictSide = 'yours' | 'theirs';
-
-async function isRebasing(source: GitSource): Promise<boolean> {
-  for (const name of ['rebase-merge', 'rebase-apply']) {
-    const gitPath = (await runGit(source, ['rev-parse', '--git-path', name])).trim();
-    if (
-      await fs.stat(path.resolve(source.root, gitPath)).then(
-        () => true,
-        () => false,
-      )
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /**
  * Accept Yours / Accept Theirs: takes one side of a conflicted file and marks it resolved. As in the original,
@@ -30,7 +15,7 @@ async function isRebasing(source: GitSource): Promise<boolean> {
  * deleted the file, accepting it deletes the file.
  */
 export async function acceptSide(source: GitSource, relativePath: string, side: ConflictSide): Promise<void> {
-  const gitSide = (side === 'yours') !== (await isRebasing(source)) ? 'ours' : 'theirs';
+  const gitSide = (side === 'yours') !== (await isRebaseInProgress(source)) ? 'ours' : 'theirs';
   // The index holds the version of ours as stage 2 and of theirs as stage 3; a deleting side has none.
   const stage = gitSide === 'ours' ? '2' : '3';
   const entries = await runGit(source, ['ls-files', '-u', '-z', '--', relativePath]);
@@ -48,6 +33,13 @@ export async function setRemoteUrl(source: GitSource, name: string, url: string)
     throw new Error(OperationStrings.remoteUrlInvalid);
   }
   await runGit(source, ['remote', 'set-url', name, url]);
+}
+
+export async function renameRemote(source: GitSource, oldName: string, newName: string): Promise<void> {
+  if (oldName.startsWith('-') || newName.startsWith('-')) {
+    throw new Error(OperationStrings.remoteNameInvalid);
+  }
+  await runGit(source, ['remote', 'rename', oldName, newName]);
 }
 
 async function report(title: string, repository: Repository, task: () => Promise<unknown>): Promise<void> {
@@ -120,7 +112,10 @@ export async function resolveConflicts(api: API): Promise<void> {
   }
 }
 
-/** Git.Configure.Remotes: add, change the URL of, or remove a remote. */
+/**
+ * Git.Configure.Remotes: add, edit (name and URL) or remove a remote. A remote that was added or edited is
+ * fetched, as in GitConfigureRemotesDialog.
+ */
 export async function manageRemotes(api: API): Promise<void> {
   const repository = await pickRepository(api, OperationStrings.manageRemotes);
   if (!repository) {
@@ -129,6 +124,19 @@ export async function manageRemotes(api: API): Promise<void> {
   const source: GitSource = { gitPath: api.git.path, root: repository.rootUri.fsPath };
   const askUrl = (value?: string): Thenable<string | undefined> =>
     vscode.window.showInputBox({ title: OperationStrings.remotesTitle, prompt: OperationStrings.remoteUrl, value });
+  const askName = (title: string, value: string, unchanged?: string): Thenable<string | undefined> =>
+    vscode.window.showInputBox({
+      title,
+      prompt: OperationStrings.remoteName,
+      value,
+      validateInput: (input) =>
+        !/^\w[\w.-]*$/.test(input)
+          ? OperationStrings.remoteNameInvalid
+          : input !== unchanged && repository.state.remotes.some((existing) => existing.name === input)
+            ? OperationStrings.remoteNameExists(input)
+            : undefined,
+    });
+  const fetch = (name: string): Promise<void> => repository.fetch({ remote: name, prune: true });
 
   const picked = await vscode.window.showQuickPick(
     [
@@ -146,21 +154,14 @@ export async function manageRemotes(api: API): Promise<void> {
   }
   const { remote } = picked;
   if (!remote) {
-    const name = await vscode.window.showInputBox({
-      title: OperationStrings.addRemote,
-      prompt: OperationStrings.remoteName,
-      value: repository.state.remotes.length === 0 ? 'origin' : '',
-      validateInput: (input) =>
-        !/^\w[\w.-]*$/.test(input)
-          ? OperationStrings.remoteNameInvalid
-          : repository.state.remotes.some((existing) => existing.name === input)
-            ? OperationStrings.remoteNameExists(input)
-            : undefined,
-    });
+    const name = await askName(OperationStrings.addRemote, repository.state.remotes.length === 0 ? 'origin' : '');
     const url = name ? await askUrl() : undefined;
     // The input box rejects these already; git would read a leading dash as an option.
     if (name && /^\w/.test(name) && url?.trim() && !url.trim().startsWith('-')) {
-      await report(OperationStrings.addRemote, repository, () => repository.addRemote(name, url.trim()));
+      await report(OperationStrings.addRemote, repository, async () => {
+        await repository.addRemote(name, url.trim());
+        await fetch(name);
+      });
     }
     return;
   }
@@ -184,9 +185,22 @@ export async function manageRemotes(api: API): Promise<void> {
       await report(OperationStrings.removeRemote, repository, () => repository.removeRemote(remote.name));
     }
   } else {
-    const url = await askUrl(picked.description);
-    if (url?.trim() && url.trim() !== picked.description) {
-      await report(OperationStrings.editRemote, repository, () => setRemoteUrl(source, remote.name, url.trim()));
+    const name = await askName(OperationStrings.editRemote, remote.name, remote.name);
+    const url = name ? await askUrl(picked.description) : undefined;
+    if (!name || !/^\w/.test(name) || !url?.trim()) {
+      return;
     }
+    if (name === remote.name && url.trim() === picked.description) {
+      return;
+    }
+    await report(OperationStrings.editRemote, repository, async () => {
+      if (name !== remote.name) {
+        await renameRemote(source, remote.name, name);
+      }
+      if (url.trim() !== picked.description) {
+        await setRemoteUrl(source, name, url.trim());
+      }
+      await fetch(name);
+    });
   }
 }

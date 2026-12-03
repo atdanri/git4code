@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
 import { execGit, GitExecError } from '../git/exec';
+import { loadFileHistory } from './fileHistory';
 import {
   blockAt,
   mapLineToOld,
@@ -36,7 +37,9 @@ async function diffTexts(gitPath: string, before: string, after: string): Promis
     await fs.writeFile(nodePath.join(directory, 'before'), normalize(before));
     await fs.writeFile(nodePath.join(directory, 'after'), normalize(after));
     try {
-      return await execGit(gitPath, ['diff', '--no-index', '-U0', '--', 'before', 'after'], { cwd: directory });
+      return await execGit(gitPath, ['diff', '--no-index', '--no-ext-diff', '-U0', '--', 'before', 'after'], {
+        cwd: directory,
+      });
     } catch (error) {
       // Exit code 1 only says that the texts differ.
       if (error instanceof GitExecError && error.exitCode === 1) {
@@ -65,21 +68,23 @@ export async function loadSelectionHistory(request: SelectionHistoryRequest): Pr
   const headLines = headContent.split('\n').length - (headContent.endsWith('\n') ? 1 : 0);
   const diff =
     request.content === undefined
-      ? await git(['diff', '-U0', 'HEAD', '--', path])
+      ? await git(['diff', '--no-ext-diff', '-U0', 'HEAD', '--', path])
       : await diffTexts(gitPath, headContent, request.content);
   const hunks = parseHunks(diff);
   // Lines added at the end of the file have no counterpart in HEAD; the range must stay within it.
   const end = Math.min(headLines, mapLineToOld(local.start + Math.max(local.lines.length, 1) - 1, hunks));
   const start = Math.min(end, mapLineToOld(local.start, hunks));
 
+  const output = [REVISION_FORMAT, '--encoding=UTF-8'];
   const [rangeLog, fileLog] = await Promise.all([
     // An empty file has no lines to follow.
-    headLines === 0 ? '' : git(['log', `-L${start},${end}:${path}`, REVISION_FORMAT, `--max-count=${MAX_REVISIONS}`]),
-    git(['log', '--follow', REVISION_FORMAT, `--max-count=${MAX_REVISIONS}`, '--', path]),
+    headLines === 0 ? '' : git(['log', `-L${start},${end}:${path}`, ...output, `--max-count=${MAX_REVISIONS}`]),
+    // The revisions of the file across renames (GitFileHistory), as the original lists them.
+    loadFileHistory({ gitPath, root }, { starts: ['HEAD'], path, output }, parseRevisions, 0, MAX_REVISIONS),
   ]);
 
   const changed = new Map(parseRangeLog(rangeLog).map((revision) => [revision.hash, revision]));
-  const revisions = parseRevisions(fileLog).map((revision) => {
+  const revisions = fileLog.entries.map(({ item: revision }) => {
     const withBlock = changed.get(revision.hash);
     changed.delete(revision.hash);
     return withBlock ?? revision;
