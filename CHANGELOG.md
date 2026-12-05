@@ -2,6 +2,14 @@
 
 All notable changes of Git4Code. Each version is a Git tag `v<version>`; its VSIX file is attached to the GitHub release of that tag.
 
+## 0.2.1
+
+**Log and history**
+
+* A changed file in the details of a commit opens its diff again on double click. The first click rebuilt the rows of the tree, so the double click got lost.
+* Show History on the root folder of a repository, or on the empty area of the Explorer, shows the history of the whole repository. Before, a paths filter left over from the history of a subfolder stayed active.
+* New command Show History of Repository, also in the Git submenu of the Explorer title bar, so the root folder of a workspace has a Git menu as well.
+
 ## 0.2.0
 
 The git logic was reviewed against git4idea; the following changes come from that review.

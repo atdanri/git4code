@@ -163,7 +163,11 @@ export class TreeView<T> {
 
   private select(node: TreeNode<T>, silent = false): void {
     this.selectedKey = node.key;
-    this.render();
+    // Only the classes change: replacing the rows between the clicks of a double click would lose the dblclick,
+    // since its target would no longer be a row.
+    for (const row of this.root.querySelectorAll<HTMLElement>('.row')) {
+      row.classList.toggle('selected', row.dataset.key === node.key);
+    }
     this.root.querySelector('.row.selected')?.scrollIntoView({ block: 'nearest' });
     if (!silent) {
       this.handlers.select?.(node);

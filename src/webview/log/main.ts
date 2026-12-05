@@ -991,7 +991,10 @@ window.addEventListener('message', (event: MessageEvent<LogToWebview>) => {
       filters =
         message.type === 'select'
           ? { ...EMPTY_FILTERS }
-          : { ...EMPTY_FILTERS, branch: 'HEAD', paths: [message.path], follow: message.follow };
+          : message.path === undefined
+            ? // The history of the repository root: no paths, only that repository.
+              { ...EMPTY_FILTERS, branch: 'HEAD', roots: message.root === undefined ? [] : [message.root] }
+            : { ...EMPTY_FILTERS, branch: 'HEAD', paths: [message.path], follow: message.follow };
       applyFilters();
       list.focus();
       break;

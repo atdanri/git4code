@@ -28,6 +28,7 @@ suite('Git4Code', () => {
       'git4code.log.selectCommit',
       'git4code.log.newBranch',
       'git4code.showHistory',
+      'git4code.showRepositoryHistory',
       'git4code.compareWithRevision',
       'git4code.branches',
       'git4code.gitMenu',

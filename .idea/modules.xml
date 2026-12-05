@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/VSCodeGitPlugin.iml" filepath="$PROJECT_DIR$/.idea/VSCodeGitPlugin.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-log/api/api.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-log/api/api.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/plugins/git4idea/backend/backend.iml" filepath="$PROJECT_DIR$/context/intellij-community/plugins/git4idea/backend/backend.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/plugins/git4idea/git4idea.iml" filepath="$PROJECT_DIR$/context/intellij-community/plugins/git4idea/git4idea.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-log/graph/graph.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-log/graph/graph.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-log/graph-api/graph-api.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-log/graph-api/graph-api.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-log/impl/impl.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-log/impl/impl.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/lang/lang.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/lang/lang.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/plugins/git4idea/performanceTesting/performanceTesting.iml" filepath="$PROJECT_DIR$/context/intellij-community/plugins/git4idea/performanceTesting/performanceTesting.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/plugins/git4idea/rt/rt.iml" filepath="$PROJECT_DIR$/context/intellij-community/plugins/git4idea/rt/rt.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-api/shared/shared.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-api/shared/shared.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/plugins/git4idea/shared/shared2.iml" filepath="$PROJECT_DIR$/context/intellij-community/plugins/git4idea/shared/shared2.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/shared/shared3.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/shared/shared3.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/plugins/git4idea/testFramework/testFramework.iml" filepath="$PROJECT_DIR$/context/intellij-community/plugins/git4idea/testFramework/testFramework.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/tests/tests.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/tests/tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/lang/todo/todo.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/lang/todo/todo.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-api/vcs-api.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-api/vcs-api.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-api/vcs-api-core/vcs-api-core.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-api/vcs-api-core/vcs-api-core.iml" />
+      <module fileurl="file://$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/vcs-impl.iml" filepath="$PROJECT_DIR$/context/intellij-community/platform/vcs-impl/vcs-impl.iml" />
+    </modules>
+  </component>
+</project>

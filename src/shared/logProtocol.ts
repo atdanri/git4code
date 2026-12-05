@@ -155,8 +155,11 @@ export type LogToWebview =
   | { type: 'cherryPicked'; request: number; hashes: string[] }
   /** Selects the commit within the current filters (Go To Hash/Branch/Tag). */
   | { type: 'goTo'; hash: string }
-  /** Shows the history of a file or folder on the current branch (Show History). */
-  | { type: 'history'; path: string; follow: boolean };
+  /**
+   * Shows the history of a file or folder on the current branch (Show History). Without `path` the history of the
+   * whole repository `root`: the paths filter is cleared.
+   */
+  | { type: 'history'; path?: string; root?: string; follow: boolean };
 
 export type LogFromWebview =
   | { type: 'ready' }

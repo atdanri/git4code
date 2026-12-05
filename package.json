@@ -2,7 +2,7 @@
   "name": "git4code",
   "displayName": "Git4Code",
   "description": "Git tool windows for VS Code: commit view with checkboxes, log with graph and filters, file and selection history, annotate, branches popup.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "git4code",
   "private": true,
   "license": "Apache-2.0",
@@ -182,6 +182,12 @@
       {
         "command": "git4code.showHistory",
         "title": "%command.showHistory.title%",
+        "category": "%category%",
+        "icon": "$(history)"
+      },
+      {
+        "command": "git4code.showRepositoryHistory",
+        "title": "%command.showRepositoryHistory.title%",
         "category": "%category%",
         "icon": "$(history)"
       },
@@ -567,6 +573,10 @@
       },
       {
         "id": "git4code.explorerContext",
+        "label": "%submenu.git.label%"
+      },
+      {
+        "id": "git4code.explorerViewTitle",
         "label": "%submenu.git.label%"
       }
     ],
@@ -1152,6 +1162,11 @@
           "command": "git4code.openLogTab",
           "when": "view == git4code.logView",
           "group": "navigation@1"
+        },
+        {
+          "submenu": "git4code.explorerViewTitle",
+          "when": "view == workbench.explorer.fileView && gitOpenRepositoryCount != 0",
+          "group": "z_git4code"
         }
       ],
       "view/item/context": [
@@ -1234,6 +1249,16 @@
           "command": "git4code.stash.branch",
           "when": "view == git4code.stashView && viewItem == stash",
           "group": "1_stash@4"
+        }
+      ],
+      "git4code.explorerViewTitle": [
+        {
+          "command": "git4code.showRepositoryHistory",
+          "group": "1_history@1"
+        },
+        {
+          "command": "git4code.showLog",
+          "group": "1_history@2"
         }
       ]
     },

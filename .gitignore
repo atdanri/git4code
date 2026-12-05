@@ -5,6 +5,7 @@ out/
 *.vsix
 .claude/
 .kiro/
+.bugs/
 
 # Reference material (screenshots, sources of the original, internal notes); not part of the extension
 context/

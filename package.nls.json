@@ -22,6 +22,7 @@
   "command.compareWithRevision.title": "Compare with Revision…",
   "command.compareWithBranch.title": "Compare with Branch or Tag…",
   "command.showHistory.title": "Show History",
+  "command.showRepositoryHistory.title": "Show History of Repository",
   "command.showCurrentRevision.title": "Show Current Revision",
   "command.branches.title": "Branches…",
   "command.log.branchActions.title": "Branch Actions…",

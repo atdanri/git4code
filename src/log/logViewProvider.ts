@@ -225,7 +225,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
       return;
     }
     if (path.relative(repository.rootUri.fsPath, file.fsPath) === '') {
-      await this.show();
+      await this.showRepositoryHistory(repository);
       return;
     }
     // Renames can only be followed for a single file. A file that no longer exists counts as a file.
@@ -234,6 +234,14 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
       () => false,
     );
     await this.reveal(file, { type: 'history', path: file.fsPath.split(path.sep).join('/'), follow: !isDirectory });
+  }
+
+  /**
+   * Show History on the root of a repository: the history of the whole repository on the current branch. Clears a
+   * paths filter left over from the history of a file or folder.
+   */
+  async showRepositoryHistory(repository: Repository): Promise<void> {
+    await this.reveal(repository.rootUri, { type: 'history', root: repository.rootUri.fsPath, follow: false });
   }
 
   /**

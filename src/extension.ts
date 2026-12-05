@@ -8,7 +8,7 @@ import { addFiles, copyPathFromRepositoryRoot, targetUris } from './commands/fil
 import { GitMenu } from './commands/gitMenu';
 import { RepositoryOperations } from './commands/repositoryOperations';
 import { CommitViewProvider } from './commit/commitViewProvider';
-import { getGitApi } from './git/gitApi';
+import { getGitApi, pickRepository } from './git/gitApi';
 import { registerEmptyRevisions } from './git/revisionUri';
 import { compareWithBranch, compareWithRevision, showCurrentRevision, showDiffWithHead } from './history/fileActions';
 import { showHistoryForSelection } from './history/selectionHistoryPanel';
@@ -60,6 +60,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
   const command = (id: string, handler: (...args: never[]) => unknown): vscode.Disposable =>
     vscode.commands.registerCommand(id, handler);
+  /** Show History for the root of a repository: the repository of the active file, the only one, or a picked one. */
+  const showRepositoryHistory = async (): Promise<void> => {
+    const repository = await pickRepository(api, Strings.showRepositoryHistoryTitle);
+    if (repository) {
+      await logView.showRepositoryHistory(repository);
+    }
+  };
 
   context.subscriptions.push(
     registerEmptyRevisions(),
@@ -248,7 +255,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       },
     },
     // These act on one file or folder: the clicked one (an empty object on the empty area of the Explorer is none).
-    command('git4code.showHistory', (uri?: unknown) => logView.showHistory(targetUris(uri)[0])),
+    command('git4code.showHistory', (uri?: unknown) =>
+      // On the empty area of the Explorer (an object that is no URI) the history of the repository is meant.
+      uri !== undefined && !(uri instanceof vscode.Uri)
+        ? showRepositoryHistory()
+        : logView.showHistory(targetUris(uri)[0]),
+    ),
+    command('git4code.showRepositoryHistory', () => showRepositoryHistory()),
     command('git4code.showDiff', (uri?: unknown) => showDiffWithHead(api, targetUris(uri)[0])),
     command('git4code.compareWithRevision', (uri?: unknown) => compareWithRevision(api, targetUris(uri)[0])),
     command('git4code.compareWithBranch', (uri?: unknown) => compareWithBranch(api, targetUris(uri)[0])),

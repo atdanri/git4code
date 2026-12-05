@@ -12,6 +12,7 @@ export const Strings = {
 
   gitExtensionMissing: 'Git4Code requires the built-in Git extension (vscode.git), which is disabled or missing.',
   noRepository: 'No Git repository found in the workspace.',
+  showRepositoryHistoryTitle: 'Show History',
 
   fetching: 'Fetching…', // fetching
   fetchSuccess: 'Fetch successful', // notification.title.fetch.success
