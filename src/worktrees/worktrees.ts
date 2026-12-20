@@ -57,6 +57,9 @@ export async function listWorktrees(source: GitSource): Promise<Worktree[]> {
   return parseWorktrees(await runGit(source, ['worktree', 'list', '--porcelain']));
 }
 
+/** The file systems of Windows and macOS ignore the case of names, so refs that differ only in case collide. */
+const IGNORES_CASE = process.platform === 'win32' || process.platform === 'darwin';
+
 /** Creates a working tree at `directory` for an existing branch, or for a new branch created at HEAD. */
 export async function addWorktree(
   source: GitSource,
@@ -66,6 +69,14 @@ export async function addWorktree(
   if ('existing' in branch) {
     await runGit(source, ['worktree', 'add', directory, branch.existing]);
     return;
+  }
+  // A file system that ignores case (Windows, macOS) lets `feature` hit the ref `Feature`: such a branch exists
+  // already and must neither be reused nor, after a failure, be deleted.
+  if (IGNORES_CASE) {
+    const names = (await runGit(source, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'])).split(/\r?\n/);
+    if (names.some((name) => name.toLowerCase() === branch.create.toLowerCase())) {
+      throw new Error(BranchStrings.errorNameExists(branch.create));
+    }
   }
   try {
     await runGit(source, ['worktree', 'add', '-b', branch.create, directory]);
@@ -215,12 +226,17 @@ export class WorktreesView implements vscode.TreeDataProvider<Node>, vscode.Disp
         return;
       }
       const existing = new Set(local.map((branch) => branch.name));
+      const lowerCased = new Set(local.map((branch) => branch.name.toLowerCase()));
       const name =
         picked.branch ??
         (await vscode.window.showInputBox({
           title: BranchStrings.createNewBranch,
           prompt: WorktreeStrings.newBranchPrompt,
-          validateInput: (input) => validateBranchName(input, existing),
+          validateInput: (input) =>
+            validateBranchName(input, existing) ??
+            (IGNORES_CASE && lowerCased.has(input.trim().toLowerCase())
+              ? BranchStrings.errorNameExists(input.trim())
+              : undefined),
         }));
       if (!name?.trim()) {
         return;

@@ -4,9 +4,10 @@ import type { GitSource } from '../git/exec';
 import { gitSource, pickRepository } from '../git/gitApi';
 import { revisionUri } from '../git/revisionUri';
 import type { CommitFile } from '../shared/logProtocol';
-import { OperationStrings, ShelfStrings } from '../strings';
+import { fileCount, OperationStrings, ShelfStrings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
+import { formatCommitTime } from '../webview/log/format';
 import {
   applyPatch,
   applyPatchText,
@@ -47,8 +48,6 @@ function shelfUri(shelf: Shelf, relativePath: string): vscode.Uri {
   });
 }
 
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
-
 /**
  * The Shelf tab (Vcs.Show.Shelf, ShelvedChangesViewManager) with Shelve Changes and Unshelve,
  * and the Patch actions (Create Patch from Local Changes, Apply Patch).
@@ -84,7 +83,9 @@ export class ShelfView implements vscode.TreeDataProvider<Node>, vscode.TextDocu
     if (node.kind === 'shelf') {
       const item = new vscode.TreeItem(node.shelf.name, vscode.TreeItemCollapsibleState.Collapsed);
       const repository = this.api.repositories.length > 1 ? `  ${path.basename(node.shelf.root)}` : '';
-      item.description = `${dateTimeFormat.format(node.shelf.created)}${repository}`;
+      // As ShelvedListNode renders it: the file count, then the pretty date and time.
+      const created = formatCommitTime(node.shelf.created / 1000);
+      item.description = `${fileCount(node.shelf.files.length)}, ${created}${repository}`;
       item.iconPath = new vscode.ThemeIcon('inbox');
       item.contextValue = 'shelf';
       return item;

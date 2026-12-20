@@ -7,6 +7,8 @@ export interface TreeNode<T> {
   /** Class of icon and label, for colors. */
   className?: string;
   description?: string;
+  /** Short colored texts behind the label, e.g. the incoming and outgoing commits of a branch. */
+  badges?: { text: string; className: string }[];
   data?: T;
   /** Context of the row for the context menu contributions of the extension (data-vscode-context). */
   context?: Record<string, unknown>;
@@ -118,7 +120,11 @@ export class TreeView<T> {
     if (node.description) {
       row.append(element('span', 'description', node.description));
     }
-    row.title = node.description ? `${node.label} (${node.description})` : node.label;
+    for (const badge of node.badges ?? []) {
+      row.append(element('span', `badge ${badge.className}`, badge.text));
+    }
+    const extra = [node.description, ...(node.badges ?? []).map((badge) => badge.text)].filter(Boolean).join(' ');
+    row.title = extra ? `${node.label} (${extra})` : node.label;
     return row;
   }
 

@@ -62,17 +62,29 @@ export class GitMenu implements vscode.Disposable {
       item('repo-fetch', MenuStrings.fetch, 'git4code.fetch'),
       ...(state.shallow ? [item('blank', OperationStrings.unshallow, 'git4code.unshallow')] : []),
       separator(),
-      item('git-merge', OperationStrings.merge, 'git4code.merge'),
-      ...(state.merge ? [item('blank', OperationStrings.mergeAbort, 'git4code.mergeAbort')] : []),
-      item('blank', OperationStrings.rebase, 'git4code.rebase'),
+      // During a merge "Merge…" gives way to the merge actions (GitMerge.update, Git.MainMenu.MergeActions).
+      ...(state.merge
+        ? [
+            // Git.Merge.Commit is only offered once no conflict is left (GitMergeCommitAction.update).
+            ...(state.conflicts ? [] : [item('git-merge', OperationStrings.mergeCommit, 'git4code.mergeCommit')]),
+            item(state.conflicts ? 'git-merge' : 'blank', OperationStrings.mergeAbort, 'git4code.mergeAbort'),
+          ]
+        : [item('git-merge', OperationStrings.merge, 'git4code.merge')]),
+      // During a rebase "Rebase…" gives way to the submenu Rebase (GitRebase.update, Git.MainMenu.RebaseActions).
       ...(state.rebase
         ? [
-            item('blank', OperationStrings.rebaseAbort, 'git4code.rebaseAbort'),
-            item('blank', OperationStrings.rebaseContinue, 'git4code.rebaseContinue'),
-            item('blank', OperationStrings.rebaseSkip, 'git4code.rebaseSkip'),
+            {
+              label: `$(blank) ${OperationStrings.rebaseGroup}`,
+              description: '▸',
+              submenu: () => [
+                item('blank', OperationStrings.rebaseAbort, 'git4code.rebaseAbort'),
+                item('blank', OperationStrings.rebaseContinue, 'git4code.rebaseContinue'),
+                item('blank', OperationStrings.rebaseSkip, 'git4code.rebaseSkip'),
+              ],
+            },
           ]
-        : []),
-      item('blank', OperationStrings.resolveConflicts, 'git4code.resolveConflicts'),
+        : [item('blank', OperationStrings.rebase, 'git4code.rebase')]),
+      ...(state.conflicts ? [item('blank', OperationStrings.resolveConflicts, 'git4code.resolveConflicts')] : []),
       separator(),
       item('git-branch', MenuStrings.branches, 'git4code.branches'),
       item('plus', MenuStrings.newBranch, 'git4code.newBranch'),
@@ -111,9 +123,8 @@ export class GitMenu implements vscode.Disposable {
       },
       separator(),
       item('blank', OperationStrings.manageRemotes, 'git4code.manageRemotes'),
-      // Clone and Create Git Repository are the built-in commands of VS Code.
+      // Clone is the built-in command of VS Code. Create Git Repository is not part of Git.MainMenu in the original.
       item('blank', OperationStrings.clone, 'git.clone'),
-      item('blank', OperationStrings.createRepository, 'git.init'),
       ...(state.revert || state.cherryPick ? [separator()] : []),
       ...(state.revert ? [item('blank', OperationStrings.revertAbort, 'git4code.revertAbort')] : []),
       ...(state.cherryPick
@@ -125,7 +136,7 @@ export class GitMenu implements vscode.Disposable {
     ];
   }
 
-  /** Git.MainMenu.FileActions (Git.FileActions and the file entries of Git.ContextMenu) */
+  /** Git.MainMenu.FileActions (Git.FileActions) */
   private fileActions(): MenuItem[] {
     if (vscode.window.activeTextEditor?.document.uri.scheme !== 'file') {
       return [{ label: MenuStrings.noFile }];
@@ -142,8 +153,7 @@ export class GitMenu implements vscode.Disposable {
       item('blank', MenuStrings.compareWithBranch, 'git4code.compareWithBranch'),
       item('history', MenuStrings.showHistory, 'git4code.showHistory'),
       item('blank', MenuStrings.showHistoryForSelection, 'git4code.showHistoryForSelection'),
-      item('blank', MenuStrings.showCurrentRevision, 'git4code.showCurrentRevision'),
-      item('discard', MenuStrings.rollback, 'git4code.rollback'),
+      // Show Current Revision and Rollback belong to the context menu (Git.ContextMenu), not to Git.FileActions.
     ];
   }
 }

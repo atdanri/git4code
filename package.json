@@ -2,7 +2,7 @@
   "name": "git4code",
   "displayName": "Git4Code",
   "description": "Git tool windows for VS Code: commit view with checkboxes, log with graph and filters, file and selection history, annotate, branches popup.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "git4code",
   "private": true,
   "license": "Apache-2.0",
@@ -264,6 +264,11 @@
       {
         "command": "git4code.rebase",
         "title": "%command.rebase.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "git4code.mergeCommit",
+        "title": "%command.mergeCommit.title%",
         "category": "%category%"
       },
       {
@@ -637,7 +642,8 @@
         },
         {
           "command": "git4code.resolveConflicts",
-          "group": "2_resolve@1"
+          "group": "2_resolve@1",
+          "when": "git4code.hasConflicts"
         },
         {
           "command": "git4code.push",
@@ -1081,7 +1087,8 @@
         },
         {
           "command": "git4code.resolveConflicts",
-          "group": "2_resolve@1"
+          "group": "2_resolve@1",
+          "when": "git4code.hasConflicts"
         },
         {
           "command": "git4code.push",
@@ -1198,7 +1205,7 @@
         {
           "command": "git4code.stash.drop",
           "when": "view == git4code.stashView && viewItem == stash",
-          "group": "1_stash@3"
+          "group": "1_stash@4"
         },
         {
           "command": "git4code.shelf.unshelve",
@@ -1248,7 +1255,7 @@
         {
           "command": "git4code.stash.branch",
           "when": "view == git4code.stashView && viewItem == stash",
-          "group": "1_stash@4"
+          "group": "1_stash@3"
         }
       ],
       "git4code.explorerViewTitle": [
@@ -1284,6 +1291,25 @@
           "type": "boolean",
           "default": false,
           "description": "%configuration.annotate.detectMovementsAcrossFiles.description%"
+        },
+        "git4code.annotate.names": {
+          "type": "string",
+          "enum": [
+            "initials",
+            "lastname",
+            "firstname",
+            "full",
+            "email"
+          ],
+          "enumDescriptions": [
+            "%configuration.annotate.names.initials%",
+            "%configuration.annotate.names.lastname%",
+            "%configuration.annotate.names.firstname%",
+            "%configuration.annotate.names.full%",
+            "%configuration.annotate.names.email%"
+          ],
+          "default": "lastname",
+          "description": "%configuration.annotate.names.description%"
         },
         "git4code.branches.showRecent": {
           "type": "boolean",
@@ -1330,6 +1356,11 @@
             "master"
           ],
           "description": "%configuration.push.protectedBranches.description%"
+        },
+        "git4code.push.autoUpdateIfRejected": {
+          "type": "boolean",
+          "default": false,
+          "description": "%configuration.push.autoUpdateIfRejected.description%"
         }
       }
     },

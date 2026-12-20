@@ -55,6 +55,14 @@ body.resizing {
   min-width: 0;
 }
 
+/* Merge commits in gray, unless selected (MergeCommitsHighlighter) */
+.commit.merge:not(.selected) .subject,
+.commit.merge:not(.selected) .author,
+.commit.merge:not(.selected) .date,
+.commit.merge:not(.selected) .hash {
+  color: var(--vscode-disabledForeground);
+}
+
 /* Commits whose change the current branch already contains */
 .commit.cherry-picked .subject {
   opacity: 0.55;
@@ -387,6 +395,24 @@ body.resizing .splitter:active {
   font-size: 0.9em;
 }
 
+.row .badge {
+  flex: none;
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
+}
+
+/* Incoming blue, outgoing green, as the icons of the original. Not on the active selection, where they are
+   unreadable. */
+.tree:not(:focus) .row .badge.incoming,
+.row:not(.selected) .badge.incoming {
+  color: var(--vscode-charts-blue);
+}
+
+.tree:not(:focus) .row .badge.outgoing,
+.row:not(.selected) .badge.outgoing {
+  color: var(--vscode-charts-green);
+}
+
 .tree .empty {
   padding: 16px 8px;
   text-align: center;
@@ -414,7 +440,19 @@ body.resizing .splitter:active {
   color: var(--vscode-gitDecoration-deletedResourceForeground);
 }
 
-/* Ref icons: current branch, local branches, remote branches, tags */
+/* A detached HEAD: warning icon and text (LabelPainter, Label.warningForeground) */
+.codicon.ref-detached,
+.ref-detached > .codicon,
+.ref-detached .ref-name {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
+/* Ref icons: favorites (a yellow star), current branch, local branches, remote branches, tags */
+/* The doubled class wins over the colors of the kinds below. */
+.ref-favorite.ref-favorite > .codicon {
+  color: var(--vscode-charts-yellow, #cca700);
+}
+
 .codicon.ref-current,
 .ref-current > .codicon {
   color: var(--vscode-charts-yellow, #cca700);
@@ -527,6 +565,16 @@ body.resizing .splitter:active {
 .ref .codicon {
   flex: none;
   font-size: 14px;
+}
+
+/* Several icons of one compact label overlap, as the stacked tags of the original */
+.ref-icons {
+  display: inline-flex;
+  flex: none;
+}
+
+.ref-icons > .codicon + .codicon {
+  margin-left: -8px;
 }
 
 .ref-name {

@@ -83,11 +83,11 @@ export async function recentBranches(source: GitSource, limit: number): Promise<
   const names: string[] = [];
   for (const line of output.split('\n')) {
     const match = /^checkout: moving from (\S+) to (\S+)$/.exec(line);
-    for (const name of match ? [match[2], match[1]] : []) {
-      // Detached checkouts appear with their hash or as HEAD.
-      if (name !== undefined && name !== 'HEAD' && !/^[0-9a-f]{40}$/.test(name) && !names.includes(name)) {
-        names.push(name);
-      }
+    // Only the branch that was switched to counts, not the one that was left (GitRecentCheckoutBranches).
+    const name = match?.[2];
+    // Detached checkouts appear with their hash or as HEAD.
+    if (name !== undefined && name !== 'HEAD' && !/^[0-9a-f]{40}$/.test(name) && !names.includes(name)) {
+      names.push(name);
     }
   }
   return names.slice(0, limit);

@@ -6,6 +6,7 @@ import { Strings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
 import { blameFile, isUncommitted, type Blame, type BlameCommit } from './blame';
+import { shortName, type NameStyle } from './shortName';
 
 /** Arguments of the commands offered in the annotation hover. */
 export interface AnnotationCommitArgs {
@@ -23,6 +24,13 @@ const REFRESH_DELAY = 300;
 const NBSP = ' ';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' });
+/** The date of a line as the gutter of the original shows it (DateFormatUtil.formatPrettyDate): Today, Yesterday, else the date. */
+function prettyDate(time: number, now = Date.now()): string {
+  const startOfDay = (value: number): number => new Date(value).setHours(0, 0, 0, 0);
+  const days = Math.round((startOfDay(now) - startOfDay(time)) / 86_400_000);
+  return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : dateFormat.format(time);
+}
+
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const commandLink = (command: string, args: AnnotationCommitArgs): string =>
@@ -304,7 +312,10 @@ export class AnnotateController implements vscode.Disposable {
     if (quiet && !this.annotated.has(document.uri.toString())) {
       return; // closed in the meantime
     }
-    this.annotated.set(document.uri.toString(), this.decorations(blame, root, document.lineCount));
+    const names = vscode.workspace
+      .getConfiguration('git4code.annotate', document.uri)
+      .get<NameStyle>('names', 'lastname');
+    this.annotated.set(document.uri.toString(), this.decorations(blame, root, document.lineCount, names));
     if (revision === undefined) {
       this.watch(repository);
     }
@@ -327,10 +338,15 @@ export class AnnotateController implements vscode.Disposable {
     void vscode.commands.executeCommand('setContext', CONTEXT_KEY, value);
   }
 
-  private decorations(blame: Blame, root: string, lineCount: number): vscode.DecorationOptions[] {
+  private decorations(blame: Blame, root: string, lineCount: number, names: NameStyle): vscode.DecorationOptions[] {
     const commits = [...blame.commits.values()].filter((commit) => !isUncommitted(commit.hash));
-    const authorWidth = Math.min(MAX_AUTHOR_LENGTH, Math.max(0, ...commits.map((commit) => commit.author.length)));
-    const width = dateFormat.format(0).length + 1 + authorWidth;
+    // The name as the "Names" setting of the original shortens it; the last name by default.
+    const nameOf = (commit: BlameCommit): string =>
+      shortName(commit.author, names, commit.authorMail.replace(/^<|>$/g, ''));
+    const authorWidth = Math.min(MAX_AUTHOR_LENGTH, Math.max(0, ...commits.map((commit) => nameOf(commit).length)));
+    // Date and author are columns, as in the original: the date is padded, so that the authors line up.
+    const dateWidth = Math.max(dateFormat.format(0).length, 'Yesterday'.length);
+    const width = dateWidth + 1 + authorWidth;
 
     // Newer commits get a stronger background, like the color scale of the original.
     const byAge = [...commits].sort((a, b) => a.authorTime - b.authorTime);
@@ -347,9 +363,10 @@ export class AnnotateController implements vscode.Disposable {
       }
       let options = perCommit.get(commit.hash);
       if (!options) {
-        const author =
-          commit.author.length > authorWidth ? `${commit.author.slice(0, authorWidth - 1)}…` : commit.author;
-        const text = `${dateFormat.format(commit.authorTime * 1000)} ${author}`.padEnd(width).replaceAll(' ', NBSP);
+        const name = nameOf(commit);
+        const author = name.length > authorWidth ? `${name.slice(0, authorWidth - 1)}…` : name;
+        const date = prettyDate(commit.authorTime * 1000).padEnd(dateWidth);
+        const text = `${date} ${author}`.padEnd(width).replaceAll(' ', NBSP);
         const percent = Math.round(6 + 24 * (strength.get(commit.hash) ?? 0));
         options = {
           hoverMessage: this.hover(commit, root),

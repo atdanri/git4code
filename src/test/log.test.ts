@@ -18,7 +18,7 @@ import {
   repositoryPaths,
   type RepositoryPage,
 } from '../log/logLoader';
-import { GraphLayout } from '../shared/logGraph';
+import { GraphLayout, LONG_EDGE_SIZE, visibleGraphRow, type GraphEdge, type GraphPass } from '../shared/logGraph';
 import {
   EMPTY_FILTERS,
   fullRefName,
@@ -126,7 +126,7 @@ suite('Log: several repositories', () => {
 });
 
 suite('Log: ref labels', () => {
-  test('merges a local branch with its remote branches and orders the labels', () => {
+  test('merges a local branch with the remote branch it tracks and orders the labels', () => {
     const labels = refLabels([
       { kind: 'tag', name: 'v1' },
       { kind: 'remote', name: 'origin/feature/x' },
@@ -135,15 +135,44 @@ suite('Log: ref labels', () => {
       { kind: 'remote', name: 'upstream/main' },
     ]);
     assert.deepStrictEqual(labels, [
-      { text: 'origin & upstream & main', kind: 'current' },
+      { text: 'origin & main', kind: 'current' },
       { text: 'origin/feature/x', kind: 'remote', short: '../feature/x' },
+      { text: 'upstream/main', kind: 'remote', short: '../main' },
       { text: 'v1', kind: 'tag' },
     ]);
-    assert.deepStrictEqual(refLabels([{ kind: 'head', name: 'HEAD' }]), [{ text: 'HEAD', kind: 'current' }]);
+    // With tracking information the tracked remote is the one that is merged (GitRefManager.createTrackedGroup).
+    const tracked = refLabels(
+      [
+        { kind: 'remote', name: 'origin/main' },
+        { kind: 'local', name: 'main', current: true },
+        { kind: 'remote', name: 'upstream/main' },
+      ],
+      (branch) => (branch === 'main' ? 'upstream/main' : undefined),
+    ).map((label) => label.text);
+    assert.deepStrictEqual(tracked, ['upstream & main', 'origin/main']);
+    assert.deepStrictEqual(refLabels([{ kind: 'head', name: 'HEAD' }]), [{ text: 'Detached HEAD', kind: 'detached' }]);
+  });
+
+  test('sorts the labels like GitLabelComparator', () => {
+    const texts = refLabels([
+      { kind: 'tag', name: 'v1' },
+      { kind: 'local', name: 'release' },
+      { kind: 'remote', name: 'origin/master' },
+      { kind: 'local', name: 'zzz', current: true },
+      { kind: 'remote', name: 'origin/great_feature' },
+      { kind: 'local', name: 'alpha' },
+      { kind: 'tag', name: 'a0' },
+      { kind: 'local', name: 'master' },
+    ]).map((label) => label.text);
+    assert.deepStrictEqual(texts, ['zzz', 'origin & master', 'alpha', 'release', 'origin/great_feature', 'a0', 'v1']);
   });
 });
 
 suite('Log: graph layout', () => {
+  // Lanes and colors only, without the ids of the lines.
+  const edges = (list: readonly GraphEdge[]): object[] => list.map(({ lane, color }) => ({ lane, color }));
+  const passes = (list: readonly GraphPass[]): object[] => list.map(({ from, to, color }) => ({ from, to, color }));
+
   test('keeps a linear history in one lane', () => {
     const rows = new GraphLayout().append([
       { hash: 'c', parents: ['b'] },
@@ -178,20 +207,20 @@ suite('Log: graph layout', () => {
     ]);
     const [m, f, b, a] = rows;
     assert.ok(m && f && b && a);
-    assert.deepStrictEqual(m.down, [
+    assert.deepStrictEqual(edges(m.down), [
       { lane: 0, color: 0 },
       { lane: 1, color: 1 },
     ]);
     // f sits in the second lane while the main line passes.
     assert.strictEqual(f.lane, 1);
-    assert.deepStrictEqual(f.pass, [{ from: 0, to: 0, color: 0 }]);
-    assert.deepStrictEqual(f.down, [{ lane: 1, color: 1 }]);
+    assert.deepStrictEqual(passes(f.pass), [{ from: 0, to: 0, color: 0 }]);
+    assert.deepStrictEqual(edges(f.down), [{ lane: 1, color: 1 }]);
     // b leads to a, which the lane of f already leads to: its line joins that lane.
     assert.strictEqual(b.lane, 0);
-    assert.deepStrictEqual(b.down, [{ lane: 0, color: 0 }]);
-    assert.deepStrictEqual(b.pass, [{ from: 1, to: 0, color: 1 }]);
+    assert.deepStrictEqual(edges(b.down), [{ lane: 0, color: 0 }]);
+    assert.deepStrictEqual(passes(b.pass), [{ from: 1, to: 0, color: 1 }]);
     // Only one lane is left at a.
-    assert.deepStrictEqual(a.up, [{ lane: 0, color: 1 }]);
+    assert.deepStrictEqual(edges(a.up), [{ lane: 0, color: 1 }]);
     assert.strictEqual(a.width, 1);
   });
 
@@ -204,8 +233,57 @@ suite('Log: graph layout', () => {
     ]);
     assert.ok(first && second && third);
     assert.deepStrictEqual([second.lane, second.color], [1, 1]);
-    assert.deepStrictEqual(third.up, [{ lane: 0, color: 0 }]);
-    assert.deepStrictEqual(third.pass, [{ from: 1, to: 0, color: 1 }]);
+    assert.deepStrictEqual(edges(third.up), [{ lane: 0, color: 0 }]);
+    assert.deepStrictEqual(passes(third.pass), [{ from: 1, to: 0, color: 1 }]);
+  });
+});
+
+suite('Log: long lines of the graph', () => {
+  test('hides a long line between its commits and marks its ends with arrows (PrintElementGeneratorImpl)', () => {
+    // m merges x; the first parent of m is a chain of 40 commits that ends in x.
+    const chain = Array.from({ length: 40 }, (_, index) => `c${index}`);
+    const commits = [
+      { hash: 'm', parents: ['c0', 'x'] },
+      ...chain.map((hash, index) => ({ hash, parents: [chain[index + 1] ?? 'x'] })),
+      { hash: 'x', parents: [] },
+    ];
+    const layout = new GraphLayout();
+    const rows = layout.append(commits).map((row, index) => visibleGraphRow(row, index, layout.spans));
+    assert.ok(commits.length - 1 > LONG_EDGE_SIZE);
+    // Next to m and next to x the line is drawn, ending in an arrow.
+    const [, second] = rows;
+    const beforeX = rows[40];
+    assert.ok(second && beforeX);
+    assert.strictEqual(second.width, 2);
+    assert.deepStrictEqual(
+      second.pass.map((line) => line.arrow),
+      ['down'],
+    );
+    assert.deepStrictEqual(
+      beforeX.pass.map((line) => line.arrow),
+      ['up'],
+    );
+    // In between it takes no lane.
+    for (let index = 3; index < 39; index++) {
+      assert.strictEqual(rows[index]?.width, 1, `row ${index}`);
+      assert.deepStrictEqual(rows[index]?.pass, [], `row ${index}`);
+    }
+  });
+
+  test('keeps short lines', () => {
+    const layout = new GraphLayout();
+    const commits = [
+      { hash: 'm', parents: ['a', 'b'] },
+      { hash: 'a', parents: ['b'] },
+      { hash: 'b', parents: [] },
+    ];
+    const raw = layout.append(commits);
+    const rows = raw.map((row, index) => visibleGraphRow(row, index, layout.spans));
+    assert.deepStrictEqual(
+      rows.map((row) => row.width),
+      raw.map((row) => row.width),
+    );
+    assert.ok(rows.every((row) => row.pass.every((line) => line.arrow === undefined)));
   });
 });
 

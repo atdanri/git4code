@@ -3,6 +3,8 @@ import type { CommitFile } from '../../shared/logProtocol';
 import type { PushCommit, PushFromWebview, PushState, PushToWebview } from '../../shared/pushProtocol';
 import { PushStrings } from '../../strings';
 import { byId, element } from '../dom';
+import { fileNodes } from '../log/fileNodes';
+import { TreeView } from '../log/treeView';
 
 interface VsCodeApi {
   postMessage(message: PushFromWebview): void;
@@ -20,7 +22,10 @@ const countLabel = byId('count', HTMLSpanElement);
 const commitList = byId('commits', HTMLDivElement);
 const fileList = byId('files', HTMLDivElement);
 const tagsInput = byId('tags', HTMLInputElement);
+const tagModeSelect = byId('tagMode', HTMLSelectElement);
 const pushButton = byId('push', HTMLButtonElement);
+const pushMenuButton = byId('pushMenu', HTMLButtonElement);
+const pushOptions = byId('pushOptions', HTMLDivElement);
 const forceButton = byId('force', HTMLButtonElement);
 const cancelButton = byId('cancel', HTMLButtonElement);
 
@@ -34,7 +39,6 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 
 let state: PushState | undefined;
 let selected = 0;
-let selectedFile = 0;
 let busy = false;
 let targetTimer: number | undefined;
 const filesByCommit = new Map<string, CommitFile[]>();
@@ -43,27 +47,30 @@ function selectedCommit(): PushCommit | undefined {
   return state?.commits[selected];
 }
 
+/** The changes of the selected commit as the changes browser of the original shows them: a tree below the root. */
+const filesTree = new TreeView<CommitFile>(
+  fileList,
+  new Set(),
+  {
+    open: (node) => {
+      const commit = selectedCommit();
+      if (commit && node.data) {
+        vscode.postMessage({ type: 'showDiff', hash: commit.hash, file: node.data });
+      }
+    },
+  },
+  PushStrings.noDifferences,
+);
+
 function renderFiles(): void {
   const commit = selectedCommit();
   const files = commit ? filesByCommit.get(commit.hash) : undefined;
   if (!commit || !files) {
+    filesTree.setNodes([]);
     fileList.replaceChildren(element('div', 'empty', commit ? PushStrings.loading : ''));
     return;
   }
-  selectedFile = Math.min(selectedFile, Math.max(0, files.length - 1));
-  fileList.replaceChildren(
-    ...files.map((file, index) => {
-      const slash = file.path.lastIndexOf('/');
-      const row = element('div', `row${index === selectedFile ? ' selected' : ''}`);
-      row.dataset.index = String(index);
-      row.append(
-        element('span', `name kind-${file.status}`, file.path.slice(slash + 1)),
-        element('span', 'description', slash < 0 ? '' : file.path.slice(0, slash)),
-      );
-      row.title = file.originalPath ? `${file.originalPath} → ${file.path}` : file.path;
-      return row;
-    }),
-  );
+  filesTree.setNodes(fileNodes(files, state?.repository));
 }
 
 function renderCommits(): void {
@@ -76,13 +83,14 @@ function renderCommits(): void {
       ...commits.map((commit, index) => {
         const row = element('div', `row${index === selected ? ' selected' : ''}`);
         row.dataset.index = String(index);
-        row.append(
-          element('span', 'codicon codicon-git-commit'),
-          element('span', 'name', commit.subject),
-          element('span', 'description', commit.author),
-          element('span', 'description date', dateFormat.format(commit.time * 1000).replace(',', '')),
+        // CommitNode: only the subject; hash, date and author are in the tooltip.
+        row.append(element('span', 'name', commit.subject));
+        row.title = PushStrings.commitTooltip(
+          shortHash(commit.hash),
+          dateFormat.format(commit.time * 1000).replace(',', ''),
+          commit.author,
+          commit.subject,
         );
-        row.title = `${shortHash(commit.hash)} ${commit.subject}`;
         return row;
       }),
     );
@@ -99,7 +107,12 @@ function updateButtons(): void {
   // Tags can be pushed without commits; otherwise there has to be something to send.
   const anything = (state?.commits.length ?? 0) > 0 || (state?.isNew ?? false) || tagsInput.checked;
   pushButton.disabled = busy || !valid || !anything;
-  forceButton.disabled = busy || !valid;
+  // Force Push is an option of the Push button (ComplexPushAction), in the menu of its arrow.
+  pushMenuButton.disabled = busy || !valid;
+  forceButton.disabled = pushMenuButton.disabled;
+  if (pushMenuButton.disabled) {
+    showPushOptions(false);
+  }
   cancelButton.disabled = busy;
 }
 
@@ -142,7 +155,6 @@ function listNavigation(
   count: () => number,
   current: () => number,
   apply: (index: number) => void,
-  open?: () => void,
 ): void {
   list.addEventListener('mousedown', (event) => {
     const row = event.target instanceof Element ? event.target.closest<HTMLElement>('.row') : null;
@@ -150,17 +162,11 @@ function listNavigation(
       select(list, Number(row.dataset.index), apply);
     }
   });
-  list.addEventListener('dblclick', () => {
-    open?.();
-  });
   list.addEventListener('keydown', (event) => {
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
     if (step !== 0) {
       event.preventDefault();
       select(list, Math.max(0, Math.min(count() - 1, current() + step)), apply);
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      open?.();
     }
   });
 }
@@ -170,26 +176,11 @@ listNavigation(
   () => state?.commits.length ?? 0,
   () => selected,
   (index) => {
-    selected = index;
-    selectedFile = 0;
-    renderCommits();
-  },
-);
-
-listNavigation(
-  fileList,
-  () => filesByCommit.get(selectedCommit()?.hash ?? '')?.length ?? 0,
-  () => selectedFile,
-  (index) => {
-    selectedFile = index;
-    renderFiles();
-  },
-  () => {
-    const commit = selectedCommit();
-    const file = commit && filesByCommit.get(commit.hash)?.[selectedFile];
-    if (commit && file) {
-      vscode.postMessage({ type: 'showDiff', hash: commit.hash, file });
+    if (index !== selected) {
+      filesTree.selectedKey = undefined;
     }
+    selected = index;
+    renderCommits();
   },
 );
 
@@ -199,7 +190,10 @@ targetInput.addEventListener('input', () => {
   targetTimer = window.setTimeout(sendTarget, 400);
   updateButtons();
 });
-tagsInput.addEventListener('change', updateButtons);
+tagsInput.addEventListener('change', () => {
+  tagModeSelect.disabled = !tagsInput.checked;
+  updateButtons();
+});
 
 function push(force: boolean): void {
   clearTimeout(targetTimer);
@@ -208,21 +202,45 @@ function push(force: boolean): void {
     remote: remoteSelect.value,
     target: targetInput.value,
     force,
-    tags: tagsInput.checked,
+    tags: tagsInput.checked ? (tagModeSelect.value === 'follow' ? 'follow' : 'all') : false,
   });
+}
+
+let pushOptionsShown = false;
+
+function showPushOptions(show: boolean): void {
+  pushOptionsShown = show;
+  pushOptions.hidden = !show;
+  pushMenuButton.setAttribute('aria-expanded', String(show));
+  if (show) {
+    forceButton.focus();
+  }
 }
 
 pushButton.addEventListener('click', () => {
   push(false);
 });
+pushMenuButton.addEventListener('click', () => {
+  showPushOptions(!pushOptionsShown);
+});
 forceButton.addEventListener('click', () => {
+  showPushOptions(false);
   push(true);
 });
 cancelButton.addEventListener('click', () => {
   vscode.postMessage({ type: 'cancel' });
 });
+document.addEventListener('mousedown', (event) => {
+  if (pushOptionsShown && !(event.target instanceof Node && pushMenuButton.parentElement?.contains(event.target))) {
+    showPushOptions(false);
+  }
+});
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && pushOptionsShown) {
+    // Escape closes the menu of the Push button first, then the dialog.
+    showPushOptions(false);
+    pushMenuButton.focus();
+  } else if (event.key === 'Escape') {
     vscode.postMessage({ type: 'cancel' });
   } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !pushButton.disabled) {
     push(false);

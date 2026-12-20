@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { GitSource } from '../git/exec';
 import { currentRepository, gitSource, pickRepository, repositoryKey } from '../git/gitApi';
-import { commitsInRange, isProtectedBranch } from '../git/operations';
+import { commitsInRange, isProtectedBranch, operationInProgress, type OperationState } from '../git/operations';
 import { preserveLocalChanges } from '../git/preserveChanges';
 import {
   branchDirectories,
@@ -17,10 +17,12 @@ import { shortHash } from '../shared/hash';
 import {
   BranchStrings,
   deleteBranchConfirmation,
+  MenuStrings,
   newTagTitle,
   OperationStrings,
   pushConfirmation,
   Strings,
+  WorktreeStrings,
 } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText, runOperation, separator, withProgress } from '../util/ui';
@@ -40,6 +42,7 @@ import {
   smartCheckout,
   type BranchInfo,
 } from './branchOperations';
+import { favoriteBranches } from './favorites';
 import { currentTrackedBranch, pickUpdateMethod, updateBranch, type UpdateMethod } from './update';
 
 interface ActionItem extends vscode.QuickPickItem {
@@ -53,12 +56,28 @@ interface BranchNames {
   conflicts: BranchNameConflicts;
 }
 
+/** The text of the branch widget during an operation (git.status.bar.widget.text.*). */
+function operationText(operation: OperationState, branch: string): string {
+  switch (operation.kind) {
+    case 'merge':
+      return BranchStrings.widgetMerging(branch);
+    case 'rebase':
+      return BranchStrings.widgetRebasing(branch);
+    case 'cherryPick':
+      return BranchStrings.widgetCherryPicking(branch);
+    case 'revert':
+      return BranchStrings.widgetReverting(branch);
+  }
+}
+
 function trackingDescription(branch: BranchInfo): string {
   const upstream = branch.upstream;
-  if (!upstream) {
+  // A tracked branch that was deleted on the remote shows nothing, as in the popup of the original.
+  if (!upstream || upstream.gone) {
     return '';
   }
-  const counts = [upstream.ahead > 0 ? `↑${upstream.ahead}` : '', upstream.behind > 0 ? `↓${upstream.behind}` : '']
+  // Incoming and outgoing as the original shows them: ↙ incoming, ↗ outgoing.
+  const counts = [upstream.behind > 0 ? `↙${upstream.behind}` : '', upstream.ahead > 0 ? `↗${upstream.ahead}` : '']
     .filter(Boolean)
     .join(' ');
   return [upstream.name, counts].filter(Boolean).join('  ');
@@ -74,6 +93,17 @@ export class BranchesController implements vscode.Disposable {
     vscode.StatusBarAlignment.Left,
     0,
   );
+  /** GitMergeRebaseWidget: next to the widget, the action that resolves or continues and the one that aborts. */
+  private readonly resolveItem = vscode.window.createStatusBarItem(
+    'git4code.operation.resolve',
+    vscode.StatusBarAlignment.Left,
+    -0.001,
+  );
+  private readonly abortItem = vscode.window.createStatusBarItem(
+    'git4code.operation.abort',
+    vscode.StatusBarAlignment.Left,
+    -0.002,
+  );
   private readonly repositoryListeners = new Map<string, vscode.Disposable>();
   private readonly disposables: vscode.Disposable[];
 
@@ -84,6 +114,10 @@ export class BranchesController implements vscode.Disposable {
   ) {
     this.statusBarItem.name = BranchStrings.widgetName;
     this.statusBarItem.command = 'git4code.branches';
+    this.resolveItem.name = OperationStrings.operationResolveName;
+    this.resolveItem.color = new vscode.ThemeColor('charts.green');
+    this.abortItem.name = OperationStrings.operationAbortName;
+    this.abortItem.color = new vscode.ThemeColor('charts.red');
     const watch = (repository: Repository): void => {
       this.repositoryListeners.get(repositoryKey(repository))?.dispose();
       this.repositoryListeners.set(
@@ -96,6 +130,8 @@ export class BranchesController implements vscode.Disposable {
     api.repositories.forEach(watch);
     this.disposables = [
       this.statusBarItem,
+      this.resolveItem,
+      this.abortItem,
       api.onDidOpenRepository((repository) => {
         watch(repository);
         this.updateWidget();
@@ -148,16 +184,34 @@ export class BranchesController implements vscode.Disposable {
           const slash = branch.name.lastIndexOf('/');
           return slash < 0 ? '' : branch.name.slice(0, slash);
         };
+        const favorite = (branch: BranchInfo): boolean =>
+          branch.kind !== 'tag' && favoriteBranches.isFavorite(branch.ref);
+        // The icons of GitBranchesTreeRenderer: the current branch, favorites (a star), the other branches.
+        const iconOf = (branch: BranchInfo, other = 'git-branch'): string =>
+          branch.kind === 'tag' ? 'tag' : branch.current ? 'check' : favorite(branch) ? 'star-full' : other;
+        // Toggles the star, as clicking the star in the popup of the original.
+        const favoriteButton = (branch: BranchInfo): vscode.QuickInputButton[] =>
+          branch.kind === 'tag'
+            ? []
+            : [
+                {
+                  iconPath: new vscode.ThemeIcon(favorite(branch) ? 'star-full' : 'star-empty'),
+                  tooltip: BranchStrings.toggleFavorite,
+                },
+              ];
         const group = (label: string, kind: BranchInfo['kind']): (ActionItem & { branch?: BranchInfo })[] => {
-          const ofKind = branches.filter((branch) => branch.kind === kind);
+          // The current branch first, then the favorites, as BranchTreeNodeComparator orders the tree.
+          const rank = (branch: BranchInfo): number => (branch.current ? 0 : favorite(branch) ? 1 : 2);
+          const ofKind = branches.filter((branch) => branch.kind === kind).sort((a, b) => rank(a) - rank(b));
           if (ofKind.length === 0) {
             return [];
           }
           const toItem = (branch: BranchInfo): ActionItem & { branch?: BranchInfo } => ({
-            label: `$(${kind === 'tag' ? 'tag' : branch.current ? 'star-full' : 'git-branch'}) ${branch.name}`,
+            label: `$(${iconOf(branch)}) ${branch.name}`,
             description: branch.current
               ? [BranchStrings.currentBranch, trackingDescription(branch)].filter(Boolean).join('  ')
               : trackingDescription(branch),
+            buttons: favoriteButton(branch),
             branch,
           });
           if (!groupByDirectory) {
@@ -174,13 +228,28 @@ export class BranchesController implements vscode.Disposable {
         const config = vscode.workspace.getConfiguration('git4code.branches', repository.rootUri);
         const recentNames = config.get<boolean>('showRecent', true) ? await recentBranches(source, 5) : [];
         const recent = recentNames.flatMap((name) => {
-          const branch = branches.find((other) => other.kind === 'local' && other.name === name && !other.current);
+          // The current branch is part of Recent in the original as well.
+          const branch = branches.find((other) => other.kind === 'local' && other.name === name);
           return branch
-            ? [{ label: `$(history) ${branch.name}`, description: trackingDescription(branch), branch }]
+            ? [
+                {
+                  label: `$(${iconOf(branch, 'history')}) ${branch.name}`,
+                  description: trackingDescription(branch),
+                  buttons: favoriteButton(branch),
+                  branch,
+                },
+              ]
             : [];
         });
+        const command = (id: string) => async (): Promise<unknown> => vscode.commands.executeCommand(id);
         picker.items = [
+          // Git.Experimental.Branch.Popup.Actions, then the actions of GitBranchesTreePopup.
+          { label: `$(arrow-down) ${OperationStrings.updateProject}…`, run: command('git4code.updateProject') },
+          { label: `$(git-commit) ${MenuStrings.commit}`, run: command('git4code.commit') },
+          { label: `$(arrow-up) ${OperationStrings.push}`, run: command('git4code.push') },
+          separator(),
           { label: `$(plus) ${BranchStrings.newBranch}`, run: () => this.newBranch(repository) },
+          { label: `$(list-tree) ${WorktreeStrings.newWorktree}`, run: command('git4code.newWorktree') },
           { label: `$(tag) ${BranchStrings.checkoutTagOrRevision}`, run: () => this.checkoutTagOrRevision(repository) },
           ...(recent.length > 0 ? [separator(BranchStrings.recent), ...recent] : []),
           ...group(BranchStrings.local, 'local'),
@@ -202,6 +271,15 @@ export class BranchesController implements vscode.Disposable {
         void vscode.window.showErrorMessage(`${Strings.fetchFailed}: ${errorText(error)}`);
       }
       await load();
+    });
+    picker.onDidTriggerItemButton(async ({ item }) => {
+      if (item.branch) {
+        await favoriteBranches.toggle(item.branch.ref);
+        const active = item.branch.ref;
+        await load();
+        // Keep the place in the list.
+        picker.activeItems = picker.items.filter((other) => other.branch?.ref === active).slice(0, 1);
+      }
     });
     picker.onDidAccept(() => {
       const [item] = picker.selectedItems;
@@ -808,11 +886,79 @@ export class BranchesController implements vscode.Disposable {
     const head = repository?.state.HEAD;
     if (!repository || !head) {
       this.statusBarItem.hide();
+      this.resolveItem.hide();
+      this.abortItem.hide();
       return;
     }
     const name = head.name ?? head.commit?.slice(0, 8) ?? '';
-    this.statusBarItem.text = `$(git-branch) ${name}`;
-    this.statusBarItem.tooltip = BranchStrings.widgetTooltip(name);
+    // As GitCurrentBranchPresenter: a tag icon on a checked out tag, a warning on another detached HEAD.
+    // RefType.Tag is 2; the enum of git.d.ts is ambient and cannot be read with isolatedModules.
+    const refType: number = head.type;
+    const onTag = refType === 2;
+    const detached = onTag || head.name === undefined;
+    this.statusBarItem.text = `$(${onTag ? 'tag' : detached ? 'warning' : 'git-branch'}) ${name}`;
+    this.statusBarItem.tooltip = detached ? BranchStrings.widgetTooltipDetached : BranchStrings.widgetTooltip(name);
     this.statusBarItem.show();
+    // A merge, rebase, cherry-pick or revert in progress: "Merging main" with a warning (GitRepositoriesHolder).
+    const request = ++this.widgetRequest;
+    void operationInProgress(this.source(repository)).then(
+      (operation) => {
+        if (request !== this.widgetRequest) {
+          return;
+        }
+        this.showOperationActions(operation, repository.state.mergeChanges.length > 0);
+        if (operation) {
+          const branch = operation.branch ?? head.name ?? name;
+          this.statusBarItem.text = `$(warning) ${operationText(operation, branch)}`;
+          if (operation.kind === 'rebase') {
+            this.statusBarItem.tooltip = BranchStrings.widgetTooltipRebasing;
+          }
+        }
+      },
+      () => undefined,
+    );
   }
+
+  /**
+   * GitMergeRebaseWidgetGroup: Resolve Conflicts… while conflicts are left, else the action that goes on
+   * (Continue Rebase, Commit Merge, Continue Cherry-Pick; a revert has none), and the abort of the operation.
+   */
+  private showOperationActions(operation: OperationState | undefined, conflicts: boolean): void {
+    if (!operation) {
+      this.resolveItem.hide();
+      this.abortItem.hide();
+      return;
+    }
+    const resolve: Record<OperationState['kind'], [string, string] | undefined> = {
+      merge: ['git4code.mergeCommit', OperationStrings.mergeCommit],
+      rebase: ['git4code.rebaseContinue', OperationStrings.rebaseContinue],
+      cherryPick: ['git4code.cherryPickContinue', OperationStrings.cherryPickContinue],
+      revert: undefined,
+    };
+    const abort: Record<OperationState['kind'], [string, string]> = {
+      merge: ['git4code.mergeAbort', OperationStrings.mergeAbort],
+      rebase: ['git4code.rebaseAbort', OperationStrings.rebaseAbort],
+      cherryPick: ['git4code.cherryPickAbort', OperationStrings.cherryPickAbort],
+      revert: ['git4code.revertAbort', OperationStrings.revertAbort],
+    };
+    const next = conflicts
+      ? (['git4code.resolveConflicts', OperationStrings.resolveConflicts] as const)
+      : resolve[operation.kind];
+    if (next) {
+      this.resolveItem.text = '$(debug-continue)';
+      this.resolveItem.command = next[0];
+      this.resolveItem.tooltip = next[1];
+      this.resolveItem.show();
+    } else {
+      this.resolveItem.hide();
+    }
+    const [command, title] = abort[operation.kind];
+    this.abortItem.text = '$(close)';
+    this.abortItem.command = command;
+    this.abortItem.tooltip = title;
+    this.abortItem.show();
+  }
+
+  /** Counts the updates of the widget, so that a late answer about an operation does not win over a newer one. */
+  private widgetRequest = 0;
 }

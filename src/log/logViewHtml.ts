@@ -27,6 +27,7 @@ export function logViewBody(tabId: string): string {
       ${iconButton('branchNew', 'add', BranchStrings.newBranch)}
       ${iconButton('branchActions', 'ellipsis', Strings.logBranchActions)}
       ${iconButton('branchFetch', 'repo-fetch', BranchStrings.fetch)}
+      ${iconButton('branchFavorite', 'star-empty', BranchStrings.toggleFavorite)}
       ${iconButton('branchExpandAll', 'expand-all', Strings.expandAll)}
       ${iconButton('branchCollapseAll', 'collapse-all', Strings.collapseAll)}
     </div>

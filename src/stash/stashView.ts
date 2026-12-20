@@ -18,6 +18,15 @@ import {
   type StashFile,
 } from './stashOperations';
 
+/** Date and time of a stash in the list: `19.12.2026 22:33`. */
+const stashDate = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 interface StashNode {
   kind: 'stash';
   repository: Repository;
@@ -116,9 +125,13 @@ export class StashView implements vscode.TreeDataProvider<Node>, vscode.Disposab
 
   getTreeItem(node: Node): vscode.TreeItem {
     if (node.kind === 'stash') {
-      const item = new vscode.TreeItem(node.entry.description, vscode.TreeItemCollapsibleState.Collapsed);
-      const repository = this.api.repositories.length > 1 ? `  ${path.basename(node.repository.rootUri.fsPath)}` : '';
-      item.description = `stash@{${node.entry.index}}${repository}`;
+      // As in the stash list of the original: the message, then date and branch.
+      const item = new vscode.TreeItem(node.entry.message, vscode.TreeItemCollapsibleState.Collapsed);
+      const repository = this.api.repositories.length > 1 ? path.basename(node.repository.rootUri.fsPath) : '';
+      item.description = [stashDate.format(node.entry.time * 1000).replace(',', ''), node.entry.branch, repository]
+        .filter(Boolean)
+        .join('  ');
+      item.tooltip = `stash@{${node.entry.index}}: ${node.entry.description}`;
       item.iconPath = new vscode.ThemeIcon('archive');
       item.contextValue = 'stash';
       return item;

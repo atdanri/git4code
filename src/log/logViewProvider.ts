@@ -4,7 +4,9 @@ import type { GitSource } from '../git/exec';
 import { gitSource, sameRepository } from '../git/gitApi';
 import { revisionUri } from '../git/revisionUri';
 import { isHash, shortHash } from '../shared/hash';
+import { favoriteBranches } from '../branches/favorites';
 import {
+  fullRefName,
   LOG_PAGE_SIZE,
   parseRefName,
   type CommitFile,
@@ -90,6 +92,8 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
           this.scheduleCheck();
         }
       }),
+      // A star changed: the tree shows it, the commits stay.
+      favoriteBranches.onDidChange(() => void this.postInit()),
       api.onDidCloseRepository((repository) => {
         if (this.repositories.some((shown) => sameRepository(shown, repository))) {
           this.setRepositories(this.repositories.filter((other) => !sameRepository(other, repository)));
@@ -362,7 +366,9 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
             name: path.basename(repository.rootUri.fsPath),
           })),
           me: await me,
-          refs: mergeRefs(loaded.map(({ refs }) => refs)),
+          refs: mergeRefs(loaded.map(({ refs }) => refs)).map((ref) =>
+            ref.kind !== 'tag' && favoriteBranches.isFavorite(fullRefName(ref)) ? { ...ref, favorite: true } : ref,
+          ),
         },
       });
     } catch (error) {
@@ -407,6 +413,10 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
           await vscode.commands.executeCommand('git4code.fetch');
         } else if (message.action === 'newBranch') {
           await vscode.commands.executeCommand('git4code.newBranch');
+        } else if (message.action === 'favorite') {
+          if (message.ref?.startsWith('refs/heads/') || message.ref?.startsWith('refs/remotes/')) {
+            await favoriteBranches.toggle(message.ref);
+          }
         } else if (message.ref) {
           await vscode.commands.executeCommand('git4code.log.branchActions', { ref: message.ref, logTab: this.tabId });
         }

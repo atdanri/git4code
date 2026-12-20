@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { pickResetMode } from '../commands/repositoryOperations';
 import { runGit, type GitSource } from '../git/exec';
 import { gitSource } from '../git/gitApi';
+import { isRebaseInProgress } from '../git/operations';
 import { refNames, validateBranchName, validateTagName } from '../git/refNames';
 import { isHash, shortHash } from '../shared/hash';
 import { writeCommitPatch } from '../shelf/shelfStore';
@@ -11,6 +12,7 @@ import type { API, Repository } from '../typings/git';
 import { editMessageInEditor } from '../util/messageEditor';
 import { errorText, runOperation, separator, withProgress } from '../util/ui';
 import { cherryPickCommits } from './cherryPick';
+import { revertCommits } from './revert';
 import {
   CommitEditingError,
   dropCommits,
@@ -177,11 +179,15 @@ export class LogCommitActions {
 
   /** Git.Revert.In.Log: commits the reverse of the commits, newest first. Merge commits are refused (GitRevertAction). */
   async revertCommit(hashes: readonly string[], root?: string): Promise<void> {
-    await this.runOnCommit(root, OperationStrings.revertCommit, hashes[0], async (source) => {
+    await this.runOnCommitWith(root, OperationStrings.revertCommit, hashes[0], async (source) => {
       if ((await this.parentCounts(source, hashes)).some((count) => count > 1)) {
         throw new Error(OperationStrings.cantRevertMergeCommit);
       }
-      return ['revert', '--no-edit', ...hashes];
+      // Commits that are reverted already are skipped, and the notification names them (GitRevertTest).
+      const skipped = await revertCommits(source, hashes);
+      if (skipped > 0) {
+        void vscode.window.showInformationMessage(OperationStrings.revertSkippedEmpty(skipped));
+      }
     });
   }
 
@@ -513,7 +519,9 @@ export class LogCommitActions {
         await withProgress(EditStrings.rebaseTitle, task);
       }
     } catch (error) {
-      const stopped = !(error instanceof CommitEditingError) && repository?.state.rebaseCommit !== undefined;
+      const stopped =
+        !(error instanceof CommitEditingError) &&
+        (repository?.state.rebaseCommit !== undefined || (await isRebaseInProgress(source)));
       void vscode.window.showErrorMessage(
         `${EditStrings.failed}: ${errorText(error)}${stopped ? `\n${EditStrings.rebaseStopped}` : ''}`,
       );

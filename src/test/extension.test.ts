@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { targetUris } from '../commands/fileCommands';
 import { execGit, GitExecError } from '../git/exec';
 import { getGitApi } from '../git/gitApi';
-import { editMessageInEditor, stripComments } from '../util/messageEditor';
+import { editMessageInEditor, SCISSORS, stripComments } from '../util/messageEditor';
 
 suite('Git4Code', () => {
   test('activates and registers its commands', async () => {
@@ -70,7 +70,12 @@ suite('Git4Code', () => {
   });
 
   test('edits a message in an editor tab', async () => {
-    assert.strictEqual(stripComments('subject\n\nbody\n# comment\n\n# another\n'), 'subject\n\nbody');
+    assert.strictEqual(stripComments(`subject\n\n#123 body\n\n${SCISSORS}\n# instructions\n`), 'subject\n\n#123 body');
+    // Without the scissors line only the instruction lines that were written go; other '#' lines stay.
+    assert.strictEqual(
+      stripComments('subject\n\n#123 body\n\n# Edit the message.\n#\n', ['Edit the message.', '']),
+      'subject\n\n#123 body',
+    );
     const closeTab = async (): Promise<void> => {
       const tab = vscode.window.tabGroups.all
         .flatMap((group) => group.tabs)

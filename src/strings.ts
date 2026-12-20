@@ -103,7 +103,7 @@ export const Strings = {
   logRootFilter: 'Roots', // vcs.log.filter.roots
   logColumnSubject: 'Subject', // vcs.log.column.subject
   logColumnHash: 'Hash', // vcs.log.column.hash
-  logShowColumns: 'Show Columns', // group.Vcs.Log.ToggleColumns.text
+  logShowColumns: 'Columns', // group.Vcs.Log.ToggleColumns.text
   logAllRoots: 'All', // vcs.log.filter.all
   logFilterClear: 'Clear', // vcs.log.filter.clear
   logFilterSelect: 'Select…', // vcs.log.filter.action.select
@@ -113,7 +113,7 @@ export const Strings = {
   logDateLastWeek: 'Last 7 days', // vcs.log.date.filter.action.last.week
   logDateSince: 'Since', // vcs.log.date.filter.since
   logDateUntil: 'Until', // vcs.log.date.filter.until
-  logSelectFolders: 'Select Folders', // vcs.log.filter.select.folders
+  logSelectFolders: 'Select in Tree…', // vcs.log.filter.select.folders
   logBranchSearchPlaceholder: 'Branch or tag', // GitBundle: git.log.branches.search.placeholder
   logHeadCurrentBranch: 'HEAD (Current Branch)', // GitBundle: group.Git.HEAD.Branch.Filter.title
   logLocal: 'Local', // GitBundle: group.Git.Local.Branch.title
@@ -135,6 +135,9 @@ export const Strings = {
   logTabTitle: 'Git Log',
   logBranchActions: 'Branch Actions…',
   logCherryPicked: 'already applied to the current branch', // GitBundle: action.Git.Log.HighlightCherryPickedCommits
+  logDetachedHead: 'Detached HEAD', // VcsLogBundle: vcs.log.references.detached.head
+  logDetachedHeadTooltip:
+    'New commits may be lost because the current commit is not on any branch. Check out a branch to avoid that.', // VcsLogBundle: vcs.log.references.detached.head.tooltip
   logBrowseRepository: 'Show Repository at Revision', // GitBundle: action.Git.BrowseRepoAtRevision.text
   logExternalLogTitle: 'Open External Git Repository Log', // GitBundle: action.Git.Log.text
   logNotARepository: 'The selected folder is not a Git repository.',
@@ -223,6 +226,7 @@ export const BranchStrings = {
   widgetName: 'Git4Code Branches',
   popupTitle: 'Git Branches',
   searchPlaceholder: 'Search for branches and actions', // git.branches.popup.search.field.empty.text
+  toggleFavorite: 'Mark/Unmark As Favorite', // action.Git.Toggle.Favorite.title
   fetch: 'Fetch', // action.Git.Fetch.text
   newBranch: 'New Branch…', // action.Git.CreateNewBranch.text
   createNewBranch: 'Create New Branch', // branches.create.new.branch.dialog.title
@@ -306,6 +310,12 @@ export const BranchStrings = {
   /** branches.compare.the.current.working.tree.with */
   diffWithWorkingTreeTitle: (branch: string): string => `Compare the current working tree with the tree in ${branch}`,
   widgetTooltip: (branch: string): string => `Git Branch: ${branch}`,
+  widgetTooltipDetached: "Git: Detached HEAD doesn't point to any branch", // git.status.bar.widget.tooltip.detached
+  widgetTooltipRebasing: 'Git: Rebase in progress', // git.status.bar.widget.tooltip.rebasing
+  widgetMerging: (branch: string): string => `Merging ${branch}`, // git.status.bar.widget.text.merge
+  widgetRebasing: (branch: string): string => `Rebasing ${branch}`, // git.status.bar.widget.text.rebase
+  widgetCherryPicking: (branch: string): string => `Cherry-picking in ${branch}`, // git.status.bar.widget.text.cherry.pick
+  widgetReverting: (branch: string): string => `Reverting in ${branch}`, // git.status.bar.widget.text.revert
 } as const;
 
 export function deleteBranchConfirmation(branch: string, remote: boolean): string {
@@ -386,6 +396,7 @@ export const OperationStrings = {
   mergeSquash: 'Create a single commit for all merged changes', // merge.option.squash
   mergeNoCommit: 'Do not commit the merge result', // merge.option.no.commit
   rebase: 'Rebase…', // action.Git.Rebase.text
+  rebaseGroup: 'Rebase', // group.Git.MainMenu.RebaseActions.text
   rebaseTitle: (branch: string): string => `Rebase ${branch} onto`,
   rebasePlain: 'Rebase',
   rebaseMerges: 'Recreate commits topology', // rebase.option.rebase.merges
@@ -398,9 +409,17 @@ export const OperationStrings = {
   pushUpToHereNotOnBranch: 'The commit is not on the current branch.',
   createPatchFromCommit: 'Create Patch…', // action.Vcs.Log.CreatePatch.text
   mergeAbort: 'Abort Merge', // action.Git.Merge.Abort.text
+  mergeCommit: 'Commit Merge', // action.Git.Merge.Commit.text
   rebaseAbort: 'Abort Rebase', // action.Git.Rebase.Abort.text
   rebaseContinue: 'Continue Rebase', // action.Git.Rebase.Continue.text
   rebaseSkip: 'Skip Commit', // action.Git.Rebase.Skip.text
+  rebaseMessageInstructions: (root: string): string[] => [
+    'Git Commit Message', // rebase.interactive.edit.commit.message.dialog.title
+    `Git Root: ${root}`,
+    'Save and close this tab to continue rebasing.', // rebase.interactive.edit.commit.message.ok.action.title
+    'Close it with an empty message to cancel.',
+    'Everything below the line is ignored.',
+  ],
   cherryPickAbort: 'Abort Cherry-Pick', // action.Git.CherryPick.Abort.text
   cherryPickContinue: 'Continue Cherry-Pick', // action.Git.CherryPick.Continue.text
   revertAbort: 'Abort Revert', // action.Git.Revert.Abort.text
@@ -413,16 +432,37 @@ export const OperationStrings = {
   undoCommitRoot: 'The first commit of a repository cannot be undone.',
   undoCommitFailed: 'Cannot Undo Commit', // git.undo.action.cant.undo.commit.failure
   commitParents: (count: number): string => `Selected commit has ${count} parents`, // rebase.log.commit.editing.action.disabled.parents.description
+  revertSkippedEmpty: (count: number): string =>
+    `${count} ${count === 1 ? 'commit was' : 'commits were'} skipped because there was nothing to revert: the changes are already undone.`,
   cantRevertMergeCommit: 'Reverting merge commits is not allowed', // action.description.cant.revert.merge.commit
   mergeCommitsMixed: 'Merge commits can only be selected together with other merge commits.',
   undoCommitConfirmation: 'Undo the last commit? Its changes stay staged in the working tree.',
   undo: 'Undo',
   resolveConflicts: 'Resolve Conflicts…', // action.Git.ResolveConflicts.text
+  operationResolveName: 'Git4Code Resolve or Continue',
+  operationAbortName: 'Git4Code Abort Operation',
   conflictsTitle: 'Conflicts', // merge.dialog.title
   noConflicts: 'No conflicts to resolve.',
   acceptYours: 'Accept Yours', // conflicts.accept.yours.action.text
   acceptTheirs: 'Accept Theirs', // conflicts.accept.theirs.action.text
   mergeConflict: 'Merge…',
+  conflictYours: 'Yours', // merge.tool.column.yours.status
+  conflictTheirs: 'Theirs', // merge.tool.column.theirs.status
+  conflictYoursOf: (branch: string): string => `Yours (${branch})`, // merge.tool.column.yours.with.branch.status
+  conflictTheirsOf: (branch: string): string => `Theirs (${branch})`, // merge.tool.column.theirs.with.branch.status
+  conflictsMerging: (theirs: string, ours: string): string => `Merging branch ${theirs} into branch ${ours}`, // merge.dialog.description.merge.label.text
+  // merge.dialog.description.rebase.with.onto.branch / .with.hash / .without.onto.info
+  conflictsRebasing: (branch: string | undefined, onto: string | undefined, hash: string | undefined): string =>
+    `Rebasing${branch === undefined ? '' : ` branch ${branch}`} onto ${
+      onto !== undefined
+        ? `branch ${onto}${hash === undefined ? '' : `, revision ${hash}`}`
+        : (hash ?? 'diverging branches')
+    }`,
+  conflictsCurrentCommit: (hash: string, author: string): string => `Current commit ${hash} made by ${author}:`, // merge.dialog.description.rebase.conflict.current.commit
+  conflictsCherryPicking: (hash: string, author: string): string =>
+    `Conflicts during cherry-picking commit ${hash} made by ${author}`, // merge.dialog.description.cherry.pick.label.text
+  conflictModified: 'Modified', // merge.tool.column.status.modified
+  conflictDeleted: 'Deleted', // merge.tool.column.status.deleted
   manageRemotes: 'Manage Remotes…', // action.Git.Configure.Remotes.text
   remotesTitle: 'Git Remotes', // remotes.dialog.title
   addRemote: 'Define Remote', // remotes.define.remote
@@ -435,7 +475,6 @@ export const OperationStrings = {
   removeRemote: 'Remove',
   removeRemoteConfirmation: (remote: string): string => `Remove remote ${remote}?`,
   clone: 'Clone…', // action.Git.Clone.text
-  createRepository: 'Create Git Repository…', // action.Git.Init.text
   resetHead: 'Reset HEAD…', // action.Git.Reset.text
   resetTitle: 'Reset Head', // reset.title
   resetCommit: 'To Commit:', // reset.commit.label
@@ -480,6 +519,7 @@ export const StashStrings = {
   apply: 'Apply', // action.Git.Stash.Apply.text
   drop: 'Drop', // action.Git.Stash.Drop.text
   clear: 'Clear', // action.Git.Stash.Clear.text
+  unstashAs: 'Unstash…', // action.Git.Stash.UnstashAs.text
   unstashAsBranch: 'Unstash as Branch', // action.Git.Stash.UnstashAs.text, unstash.button.branch
   branchName: 'As new branch:', // unstash.branch.label
   dropConfirmation: (stash: string): string => `Drop stash "${stash}"?`,
@@ -530,9 +570,9 @@ export const EditStrings = {
     `Edit the message of commit ${commit}.`,
     'Save and close this tab to apply the new message.',
     'Close it without changes, or with an empty message, to cancel.',
-    "Lines starting with '#' are ignored.",
+    'Everything below the line is ignored.',
   ],
-  dropCommit: 'Drop Commit', // action.Git.Drop.Commits.text
+  dropCommit: 'Drop Commits', // action.Git.Drop.Commits.text
   dropConfirmation: (subject: string): string => `Drop commit "${subject}"? Its changes are removed from the branch.`,
   dropManyConfirmation: (count: number): string => `Drop ${count} commits? Their changes are removed from the branch.`,
   squashCommits: 'Squash Commits…', // action.Git.Squash.Commits.text
@@ -575,7 +615,7 @@ export const WorktreeStrings = {
   main: 'main worktree',
   locked: 'locked',
   missing: 'directory missing',
-  remove: 'Remove', // action.Git.WorkingTrees.Remove.text
+  remove: 'Delete', // action.Git.WorkingTrees.Remove.text
   removeConfirmation: (directory: string): string =>
     `Remove the worktree at ${directory}? Its directory is deleted; the branch stays.`,
   removeFailed: 'The worktree contains modified or untracked files.',
@@ -585,12 +625,27 @@ export const WorktreeStrings = {
 
 /** Push dialog (GitBundle.properties, DvcsBundle.properties). */
 export const PushStrings = {
+  rejectedTitle: 'Push Rejected', // push.rejected.dialog.title
+  rejectedMessage: (branch: string): string =>
+    `Push of the current branch "${branch}" was rejected. Remote changes need to be merged before pushing.`, // push.rejected.only.one.git.repo, push.rejected.merge.needed
+  rejectedMerge: 'Merge', // push.rejected.merge
+  rejectedRebase: 'Rebase', // push.rejected.rebase
+  rejected: (target: string): string => `Push to ${target} was rejected`, // push.notification.description.rejected
+  rejectedAndConflicts:
+    'Push was canceled, because there were conflicts during the update. Check that conflicts were resolved correctly, and invoke push again.', // push.notification.description.rejected.and.conflicts
+  rejectedAndFailed: 'Push was rejected, and update failed with an error', // push.notification.description.rejected.and.failed
   remote: 'Remote',
   targetBranch: 'Target branch',
   pushTags: 'Push tags', // push.dialog.push.tags
+  tagsAll: 'All', // push.dialog.push.tags.combo.all
+  tagsCurrentBranch: 'Current Branch', // push.dialog.push.tags.combo.current.branch
   cancel: 'Cancel',
   loading: 'Loading…',
   nothingToPush: 'No commits to push', // push.dialog.nothing.to.push
+  noDifferences: 'No differences', // push.no.differences
+  commitTooltip: (hash: string, date: string, author: string, message: string): string =>
+    `${hash}  ${date}  by ${author}\n\n${message}`, // push.commit.node.tooltip.0.hash.1.date.2.author.3.message
+  moreActions: 'More Actions',
   commitCount: (count: number, more: boolean): string =>
     count === 0 ? '' : `${count}${more ? '+' : ''} ${count === 1 ? 'commit' : 'commits'}`,
   pushing: (target: string): string => `Pushing to ${target}…`, // push.progress.title

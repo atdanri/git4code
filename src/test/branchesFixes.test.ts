@@ -313,7 +313,7 @@ suite('Branch fixes: operations', () => {
     await commit('l.txt', 'l\n', 'local');
     await git('tag', '-a', 'v2', '-m', 'v2');
     const remoteTip = await pushFromOther('main', 'r.txt', 'r\n', 'remote');
-    const options = { remote: 'origin', branch: 'main', target: 'main', setUpstream: false, tags: true };
+    const options = { remote: 'origin', branch: 'main', target: 'main', setUpstream: false, tags: 'all' as const };
     // The remote branch moved since the dialog showed it: the push is refused.
     await assert.rejects(pushBranch(apiPush(), source, { ...options, lease: shown }), /stale info|rejected/);
     await pushBranch(apiPush(), source, { ...options, lease: remoteTip });
@@ -330,7 +330,7 @@ suite('Branch fixes: operations', () => {
       branch: 'topic',
       target: 'topic',
       setUpstream: true,
-      tags: true,
+      tags: 'all',
     });
     assert.strictEqual(
       (await git('for-each-ref', '--format=%(upstream:short)', 'refs/heads/topic')).trim(),

@@ -243,7 +243,7 @@ export async function shelveChanges(
   if (hash === '' || hash === before) {
     throw new NothingToShelveError();
   }
-  const stash = { index: 0, hash, description: '' };
+  const stash = { index: 0, hash, description: '', message: '', time: 0 };
   try {
     await writePatch(source, shelf.patch, [`${hash}^1`, hash]);
     const { size } = await fs.stat(shelf.patch);

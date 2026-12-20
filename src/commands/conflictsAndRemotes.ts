@@ -1,8 +1,9 @@
+import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { runGit, type GitSource } from '../git/exec';
 import { pickRepository } from '../git/gitApi';
-import { isRebaseInProgress } from '../git/operations';
+import { isRebaseInProgress, operationInProgress } from '../git/operations';
 import { OperationStrings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
@@ -74,17 +75,20 @@ export async function resolveConflicts(api: API): Promise<void> {
       }
       return;
     }
+    const rebase = await isRebaseInProgress(source);
+    const context = await conflictContext(source, rebase);
     const file = await vscode.window.showQuickPick(
       conflicts.map((change) => {
         const relativePath = path.relative(root, change.uri.fsPath).split(path.sep).join('/');
         return {
           label: path.posix.basename(relativePath),
           description: path.posix.dirname(relativePath).replace(/^\.$/, ''),
+          detail: conflictDetail(change.status, rebase, context),
           uri: change.uri,
           relativePath,
         };
       }),
-      { title: OperationStrings.conflictsTitle, matchOnDescription: true },
+      { title: OperationStrings.conflictsTitle, placeHolder: context.description, matchOnDescription: true },
     );
     if (!file) {
       return;
@@ -110,6 +114,128 @@ export async function resolveConflicts(api: API): Promise<void> {
     }
     await report(action.label, repository, () => acceptSide(source, file.relativePath, side));
   }
+}
+
+/** The conflict values of `Status` in git.d.ts, an ambient const enum that isolatedModules cannot read. */
+const Status = {
+  ADDED_BY_US: 12,
+  ADDED_BY_THEM: 13,
+  DELETED_BY_US: 14,
+  DELETED_BY_THEM: 15,
+  BOTH_DELETED: 17,
+} as const;
+
+/**
+ * The Yours and Theirs columns of the conflicts dialog (GitMergeProvider.StatusColumn): whether each side
+ * changed or deleted the file. During a rebase the sides are swapped, as in acceptSide.
+ */
+export function conflictSides(status: number, rebase: boolean): { yours: boolean; theirs: boolean } {
+  // true: the side has a version of the file (added or modified); false: it deleted the file.
+  const ours = status !== Status.DELETED_BY_US && status !== Status.ADDED_BY_THEM && status !== Status.BOTH_DELETED;
+  const theirs = status !== Status.DELETED_BY_THEM && status !== Status.ADDED_BY_US && status !== Status.BOTH_DELETED;
+  return rebase ? { yours: theirs, theirs: ours } : { yours: ours, theirs };
+}
+
+function conflictDetail(status: number, rebase: boolean, context: ConflictContext): string {
+  const sides = conflictSides(status, rebase);
+  const text = (present: boolean): string =>
+    present ? OperationStrings.conflictModified : OperationStrings.conflictDeleted;
+  const yours =
+    context.yours === undefined ? OperationStrings.conflictYours : OperationStrings.conflictYoursOf(context.yours);
+  const theirs =
+    context.theirs === undefined ? OperationStrings.conflictTheirs : OperationStrings.conflictTheirsOf(context.theirs);
+  return `${yours}: ${text(sides.yours)}    ${theirs}: ${text(sides.theirs)}`;
+}
+
+/** The branches of both sides and the line above the list (GitDefaultMergeDialogCustomizer). */
+interface ConflictContext {
+  yours?: string;
+  theirs?: string;
+  description?: string;
+}
+
+/**
+ * The branch that points at `revision` (GitDefaultMergeDialogCustomizer.resolveBranchName): the only local branch,
+ * else the only remote branch; undefined if there is none or the choice is not clear.
+ */
+async function branchAt(source: GitSource, revision: string, preferred?: string): Promise<string | undefined> {
+  const list = async (prefix: string): Promise<string[]> =>
+    (
+      await runGit(source, ['for-each-ref', '--format=%(refname:short)', `--points-at=${revision}`, prefix]).catch(
+        () => '',
+      )
+    )
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '' && !line.endsWith('/HEAD'));
+  let branches = await list('refs/heads');
+  if (branches.length === 0) {
+    branches = await list('refs/remotes');
+  }
+  return branches.length === 1 ? branches[0] : branches.find((branch) => branch === preferred);
+}
+
+/** Short hash, author and subject of a commit; undefined if the ref does not exist. */
+async function commitSummary(
+  source: GitSource,
+  ref: string,
+): Promise<{ hash: string; author: string; subject: string } | undefined> {
+  const output = await runGit(source, ['log', '-1', '--format=%H%x00%an%x00%s', ref, '--']).catch(() => '');
+  const [hash, author, subject] = output.trim().split('\0');
+  return hash && author !== undefined ? { hash: hash.slice(0, 8), author, subject: subject ?? '' } : undefined;
+}
+
+async function gitFile(source: GitSource, name: string): Promise<string | undefined> {
+  const file = (await runGit(source, ['rev-parse', '--git-path', name]).catch(() => '')).trim();
+  return file === '' ? undefined : fs.readFile(path.resolve(source.root, file), 'utf8').catch(() => undefined);
+}
+
+export async function conflictContext(source: GitSource, rebase: boolean): Promise<ConflictContext> {
+  const current = (await runGit(source, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => '')).trim();
+  if (rebase) {
+    // During a rebase Yours is the branch being rebased and Theirs the branch it goes onto.
+    const operation = await operationInProgress(source);
+    const ontoHash = (
+      (await gitFile(source, 'rebase-merge/onto')) ?? (await gitFile(source, 'rebase-apply/onto'))
+    )?.trim();
+    const onto = ontoHash ? await branchAt(source, ontoHash) : undefined;
+    const branch = operation?.branch;
+    const description = OperationStrings.conflictsRebasing(branch, onto, ontoHash?.slice(0, 8));
+    // appendCommitMessageToRebaseConflictDescription: the commit that stopped the rebase.
+    const stopped = await commitSummary(source, 'REBASE_HEAD');
+    return {
+      yours: branch,
+      theirs: onto,
+      description:
+        stopped === undefined
+          ? description
+          : `${description}. ${OperationStrings.conflictsCurrentCommit(stopped.hash, stopped.author)} ${stopped.subject}`,
+    };
+  }
+  const ours = current === '' ? undefined : current;
+  const merged = await commitSummary(source, 'MERGE_HEAD');
+  if (merged !== undefined) {
+    // MERGE_MSG names the merged branch when several branches point at MERGE_HEAD (readMergedRefName).
+    const preferred = /^Merge (?:remote-tracking )?branch '([^']+)'/.exec(
+      (await gitFile(source, 'MERGE_MSG')) ?? '',
+    )?.[1];
+    const theirs = await branchAt(source, 'MERGE_HEAD', preferred);
+    return {
+      yours: ours,
+      theirs,
+      description: OperationStrings.conflictsMerging(theirs ?? merged.hash, ours ?? 'HEAD'),
+    };
+  }
+  const picked = await commitSummary(source, 'CHERRY_PICK_HEAD');
+  return {
+    yours: ours,
+    // resolveMergeBranchOrCherryPick: the side of a cherry-pick is named "cherry-pick".
+    ...(picked === undefined ? {} : { theirs: 'cherry-pick' }),
+    description:
+      picked === undefined
+        ? undefined
+        : `${OperationStrings.conflictsCherryPicking(picked.hash, picked.author)}: ${picked.subject}`,
+  };
 }
 
 /**

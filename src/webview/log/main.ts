@@ -3,9 +3,15 @@
  * This file holds the state of the log and wires the parts together; the parts that need no state of
  * their own are in the modules next to it.
  */
-import { buildTree, type TreeNode as ChangeNode } from '../../shared/changeTree';
 import { shortHash } from '../../shared/hash';
-import { GraphLayout, type GraphRow } from '../../shared/logGraph';
+import {
+  GraphLayout,
+  MAX_ALIGNED_GRAPH_WIDTH,
+  recommendedGraphWidth,
+  visibleGraphRow,
+  WIDTH_SAMPLE_SIZE,
+  type GraphRow,
+} from '../../shared/logGraph';
 import {
   EMPTY_FILTERS,
   fullRefName,
@@ -30,12 +36,13 @@ import {
   Strings,
 } from '../../strings';
 import { byId, codicon, element } from '../dom';
+import { fileNodes } from './fileNodes';
 import { branchPopup, datePopup, userPopup, type DatePreset } from './filterPopups';
-import { dateFormat, formatCommitTime, timeFormat } from './format';
+import { authorPresentation, dateFormat, formatCommitTime, timeFormat } from './format';
 import { GRAPH_COLORS, linearGraphRow, renderGraphCell, ROW_HEIGHT } from './graphCell';
 import { initLayout } from './layout';
 import { closePopup, closePopupWhenLeft, isPopupOpen, openPopup, popupItem } from './popup';
-import { fitRefLabels, refElements } from './refElements';
+import { compactRefElements, fitRefLabels, refElements } from './refElements';
 import { TreeView, type TreeNode } from './treeView';
 import { saved, vscode } from './vscodeApi';
 
@@ -60,6 +67,9 @@ const branchSearch = byId('branchSearch', HTMLInputElement);
 const commitDetails = byId('commitDetails', HTMLDivElement);
 
 let init: LogInit = { repositories: [], me: '', refs: [] };
+/** The remote branch each local branch tracks, for the labels `origin & main`. */
+let upstreams = new Map<string, string>();
+const upstreamOf = (branch: string): string | undefined => upstreams.get(branch);
 let filters: LogFilters = {
   ...EMPTY_FILTERS,
   ...saved.filters,
@@ -74,6 +84,8 @@ let commits: LogCommit[] = [];
 /** Graph rows of `commits`; empty while a filter hides parts of the history. */
 let graph: GraphRow[] = [];
 let graphLayout = new GraphLayout();
+/** Lanes every graph cell takes at least, so that the subjects line up (GraphCommitCellUtil.getGraphWidth). */
+let alignedGraphWidth = 0;
 const indexByHash = new Map<string, number>();
 /** Number of the current load; answers to older ones are dropped. */
 let request = 0;
@@ -208,6 +220,12 @@ function onCommits(first: boolean, page: LogCommit[], nextCursor: LogCursor | un
   if (!requestFiltered) {
     graph.push(...graphLayout.append(fresh));
     markCurrentBranch(fresh);
+    // Only the rows the width is computed from: mapping every loaded row would make each page slower.
+    const sample = graph.slice(0, WIDTH_SAMPLE_SIZE);
+    alignedGraphWidth = Math.min(
+      MAX_ALIGNED_GRAPH_WIDTH,
+      recommendedGraphWidth(sample.map((row, index) => visibleGraphRow(row, index, graphLayout.spans))),
+    );
   }
   next = nextCursor;
 
@@ -246,7 +264,10 @@ function resolvePendingSelect(): void {
 
 /** The graph row of a commit; with filters the list is not a graph and all commits form one line. */
 function graphRowAt(index: number): GraphRow {
-  return graph[index] ?? linearGraphRow(index > 0, index < commits.length - 1 || next !== undefined);
+  const row = graph[index];
+  return row
+    ? visibleGraphRow(row, index, graphLayout.spans)
+    : linearGraphRow(index > 0, index < commits.length - 1 || next !== undefined);
 }
 
 /** Whether HEAD of its repository points to the commit. */
@@ -319,17 +340,19 @@ function commitRow(index: number, commit: LogCommit): HTMLElement {
   row.setAttribute('aria-selected', String(selected));
   row.setAttribute('role', 'option');
   const refs = element('span', 'refs');
-  refs.append(...refElements(commit.refs));
+  refs.append(...compactRefElements(commit.refs, upstreamOf));
   row.append(
     ...rootMarker(commit),
-    renderGraphCell(graphRowAt(index), isHeadCommit(commit)),
+    renderGraphCell(graphRowAt(index), isHeadCommit(commit), graph.length > 0 ? alignedGraphWidth : 0),
     element('span', 'subject', commit.subject),
     refs,
-    element('span', 'author', commit.author),
+    element('span', 'author', authorPresentation(commit.author, commit.committer)),
     element('span', 'date', formatCommitTime(commit.authorTime)),
     element('span', 'hash', shortHash(commit.hash)),
   );
   row.classList.toggle('current-branch', currentBranchCommits.has(commit.hash));
+  // Merge commits in gray (MergeCommitsHighlighter, on by default).
+  row.classList.toggle('merge', commit.parents.length > 1);
   const picked = cherryPicked.has(commit.hash);
   row.classList.toggle('cherry-picked', picked);
   row.title = picked ? `${commit.subject} (${Strings.logCherryPicked})` : commit.subject;
@@ -503,28 +526,9 @@ const filesTree = new TreeView<CommitFile>(
   Strings.logNoCommitsSelected,
 );
 
-function fileNodes(files: readonly CommitFile[]): TreeNode<CommitFile>[] {
-  const byPath = new Map(files.map((file) => [file.path, file]));
-  const convert = (node: ChangeNode): TreeNode<CommitFile> => {
-    const file = node.item && byPath.get(node.item.path);
-    return {
-      key: node.key,
-      label: node.label,
-      icon: file ? 'file' : 'folder',
-      className: file ? `kind-${file.status}` : undefined,
-      description: file?.originalPath,
-      data: file,
-      children: node.children.map(convert),
-    };
-  };
-  const items = files.map((file) => ({
-    id: file.path,
-    repo: '',
-    path: file.path,
-    originalPath: file.originalPath,
-    kind: file.status,
-  }));
-  return buildTree(items, { groupByDirectory: true, keyPrefix: 'dir' }).map(convert);
+/** Name and address of a user (VcsUserUtil.toExactString): without brackets when the address is empty. */
+function userText(name: string, email: string): string {
+  return email === '' ? name : `${name} <${email}>`;
 }
 
 function renderDetails(): void {
@@ -534,7 +538,10 @@ function renderDetails(): void {
   // Several commits: the files any of them changed. One commit: its files.
   const several = selectedInRepository();
   const combined = several.length > 1 ? combinedFiles.get(several.join(',')) : undefined;
-  filesTree.setNodes(several.length > 1 ? fileNodes(combined ?? []) : details ? fileNodes(details.files) : []);
+  const filesRoot = selectedHash === undefined ? undefined : rootOf(selectedHash);
+  filesTree.setNodes(
+    several.length > 1 ? fileNodes(combined ?? [], filesRoot) : details ? fileNodes(details.files, filesRoot) : [],
+  );
   if (!details) {
     commitDetails.replaceChildren();
     return;
@@ -545,9 +552,13 @@ function renderDetails(): void {
   message.append(element('b', undefined, subject), body.join('\n').trimEnd() === '' ? '' : `\n${body.join('\n')}`);
 
   const authorDate = new Date(details.authorTime * 1000);
-  const authored = authorOnDate(details.author, dateFormat.format(authorDate), timeFormat.format(authorDate));
+  const authored = authorOnDate(
+    userText(details.author, details.authorEmail),
+    dateFormat.format(authorDate),
+    timeFormat.format(authorDate),
+  );
   const author = element('div', 'meta', `${shortHash(details.hash)} ${authored}`);
-  author.title = `${details.author} <${details.authorEmail}>`;
+  author.title = userText(details.author, details.authorEmail);
   const parts: HTMLElement[] = [message, author];
 
   if (details.committer !== details.author) {
@@ -555,15 +566,19 @@ function renderDetails(): void {
     const committer = element(
       'div',
       'meta',
-      committedBy(details.committer, dateFormat.format(commitDate), timeFormat.format(commitDate)),
+      committedBy(
+        userText(details.committer, details.committerEmail),
+        dateFormat.format(commitDate),
+        timeFormat.format(commitDate),
+      ),
     );
-    committer.title = `${details.committer} <${details.committerEmail}>`;
+    committer.title = userText(details.committer, details.committerEmail);
     parts.push(committer);
   }
 
   if (commit && commit.refs.length > 0) {
     const refs = element('div', 'refs');
-    refs.append(...refElements(commit.refs));
+    refs.append(...refElements(commit.refs, upstreamOf));
     parts.push(refs);
   }
 
@@ -635,13 +650,64 @@ function branchNodes(): TreeNode<string>[] {
   const leaf = (ref: LogRef, label = ref.name): TreeNode<string> => ({
     key: fullRefName(ref),
     label,
-    icon: ref.kind === 'tag' ? 'tag' : 'git-branch',
-    className: `ref-${ref.current ? 'current' : ref.kind}`,
+    icon: ref.kind === 'tag' ? 'tag' : ref.favorite ? 'star-full' : 'git-branch',
+    className: `ref-${ref.current ? 'current' : ref.kind}${ref.favorite ? ' ref-favorite' : ''}`,
+    // Incoming and outgoing commits of a local branch (BranchesTree: incomingOutgoingState), colored like the
+    // Incoming and Outgoing icons of the original.
+    badges: [
+      ...(ref.behind ? [{ text: `↙${ref.behind}`, className: 'incoming' }] : []),
+      ...(ref.ahead ? [{ text: `↗${ref.ahead}`, className: 'outgoing' }] : []),
+    ],
     data: fullRefName(ref),
     context: { webviewSection: 'branch', ref: fullRefName(ref) },
     children: [],
   });
   const ofKind = (kind: LogRef['kind']): LogRef[] => init.refs.filter((ref) => ref.kind === kind && matches(ref));
+  /**
+   * Branches `feature/a` and `feature/b` under a folder `feature` ("Group by Directory", on by default in the
+   * original). `prefix` keeps the keys of the folders unique across the groups; `cut` is the part of a name in
+   * front of the path that is shown (the remote).
+   */
+  const grouped = (refs: LogRef[], prefix: string, cut = 0): TreeNode<string>[] => {
+    const root: TreeNode<string>[] = [];
+    const folders = new Map<string, TreeNode<string>>();
+    for (const ref of refs) {
+      const parts = ref.name.slice(cut).split('/');
+      let siblings = root;
+      let path = '';
+      for (const part of parts.slice(0, -1)) {
+        path = `${path}${part}/`;
+        let folder = folders.get(path);
+        if (!folder) {
+          folder = { key: `dir:${prefix}:${path}`, label: part, icon: 'folder', children: [] };
+          folders.set(path, folder);
+          siblings.push(folder);
+        }
+        siblings = folder.children;
+      }
+      siblings.push(leaf(ref, parts[parts.length - 1]));
+    }
+    // The order of BranchTreeNodeComparator: the current branch, favorites, folders with favorites, folders,
+    // the other branches.
+    const isFavorite = (node: TreeNode<string>): boolean => node.className?.includes('ref-favorite') === true;
+    const hasFavorite = (node: TreeNode<string>): boolean =>
+      node.children.some((child) => isFavorite(child) || hasFavorite(child));
+    const weight = (node: TreeNode<string>): number =>
+      node.className?.startsWith('ref-current') === true
+        ? 0
+        : isFavorite(node)
+          ? 1
+          : node.children.length > 0
+            ? hasFavorite(node)
+              ? 2
+              : 3
+            : 4;
+    const order = (nodes: TreeNode<string>[]): TreeNode<string>[] => {
+      nodes.forEach((node) => order(node.children));
+      return nodes.sort((a, b) => weight(a) - weight(b));
+    };
+    return order(root);
+  };
 
   const nodes: TreeNode<string>[] = [];
   if (init.repositories.length > 0 && Strings.logHeadCurrentBranch.toLowerCase().includes(query)) {
@@ -649,29 +715,28 @@ function branchNodes(): TreeNode<string>[] {
   }
   const local = ofKind('local');
   if (local.length > 0) {
-    nodes.push({ key: 'group:local', label: Strings.logLocal, children: local.map((ref) => leaf(ref)) });
+    nodes.push({ key: 'group:local', label: Strings.logLocal, children: grouped(local, 'local') });
   }
-  const byRemote = new Map<string, TreeNode<string>[]>();
+  const byRemote = new Map<string, LogRef[]>();
   for (const ref of ofKind('remote')) {
-    const slash = ref.name.indexOf('/');
-    const remote = ref.name.slice(0, slash);
-    byRemote.set(remote, [...(byRemote.get(remote) ?? []), leaf(ref, ref.name.slice(slash + 1))]);
+    const remote = ref.name.slice(0, ref.name.indexOf('/'));
+    byRemote.set(remote, [...(byRemote.get(remote) ?? []), ref]);
   }
   if (byRemote.size > 0) {
     nodes.push({
       key: 'group:remote',
       label: Strings.logRemote,
-      children: [...byRemote].map(([remote, children]) => ({
+      children: [...byRemote].map(([remote, refs]) => ({
         key: `remote:${remote}`,
         label: remote,
         icon: 'folder',
-        children,
+        children: grouped(refs, `remote:${remote}`, remote.length + 1),
       })),
     });
   }
   const tags = ofKind('tag');
   if (tags.length > 0) {
-    nodes.push({ key: 'group:tags', label: Strings.logTags, children: tags.map((ref) => leaf(ref)) });
+    nodes.push({ key: 'group:tags', label: Strings.logTags, children: grouped(tags, 'tags') });
   }
   return nodes;
 }
@@ -686,6 +751,12 @@ branchSearch.addEventListener('input', renderBranchTree);
 
 byId('branchNew', HTMLButtonElement).addEventListener('click', () => {
   vscode.postMessage({ type: 'branchAction', action: 'newBranch' });
+});
+byId('branchFavorite', HTMLButtonElement).addEventListener('click', () => {
+  const ref = branchTree.selectedKey ?? '';
+  if (ref.startsWith('refs/heads/') || ref.startsWith('refs/remotes/')) {
+    vscode.postMessage({ type: 'branchAction', action: 'favorite', ref });
+  }
 });
 byId('branchFetch', HTMLButtonElement).addEventListener('click', () => {
   vscode.postMessage({ type: 'branchAction', action: 'fetch' });
@@ -920,6 +991,9 @@ window.addEventListener('message', (event: MessageEvent<LogToWebview>) => {
   switch (message.type) {
     case 'init':
       init = message.init;
+      upstreams = new Map(
+        init.refs.flatMap((ref) => (ref.upstream === undefined ? [] : [[ref.name, ref.upstream] as const])),
+      );
       // A branch filter on a branch that is gone would show nothing.
       if (filters.branch !== 'HEAD' && !init.refs.some((ref) => fullRefName(ref) === filters.branch)) {
         filters = { ...filters, branch: '' };

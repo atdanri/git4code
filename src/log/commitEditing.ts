@@ -22,12 +22,12 @@ export interface RebaseEntry {
 export class CommitEditingError extends Error {}
 
 /** `cp '<file>'`: used as an editor, git appends the file to edit, so the file is replaced by ours. */
-function copyCommand(file: string): string {
+export function copyCommand(file: string): string {
   return `cp ${shellQuote(file)}`;
 }
 
 /** A file path as one word for the shell git runs editors and `exec` lines with. */
-function shellQuote(file: string): string {
+export function shellQuote(file: string): string {
   return `'${file.split(path.sep).join('/').replaceAll("'", "'\\''")}'`;
 }
 

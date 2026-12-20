@@ -2,6 +2,49 @@
 
 All notable changes of Git4Code. Each version is a Git tag `v<version>`; its VSIX file is attached to the GitHub release of that tag.
 
+## 0.2.2
+
+Look and behavior compared with IntelliJ.
+
+**Log**
+
+* Graph: long edges hidden behind arrows, subjects aligned, merge commits greyed out.
+* Ref labels: compact, sorted as in the original, Detached HEAD shown.
+* Author marked with `*` when the committer differs; e-mail in the details.
+* Dates shown as Today / Yesterday.
+* Branches tree: current branch first, grouped by directory, colored ↙/↗ counts, no `origin/HEAD`.
+* Changes tree with root node and file counts.
+* A ref to a missing commit no longer breaks the log.
+
+**Branches**
+
+* Favorites (star); main/master by default.
+* Popup: missing actions added, Recent fixed, no tracking text for a gone upstream.
+* Branch widget shows tag, detached HEAD and merge/rebase/cherry-pick state.
+* Continue/Resolve and Abort buttons next to the widget.
+
+**Merge, rebase, conflicts**
+
+* Git menu matches the original during merge and rebase; new Commit Merge.
+* Conflicts list names the branches and the changed or deleted side.
+* Resolve Conflicts only shown with conflicts.
+* Continue Rebase opens the commit message for editing.
+* A rebase stopped at `break`/`exec` is detected.
+* Revert of several commits no longer hangs on an empty revert.
+
+**Push**
+
+* Rejected push offers Merge or Rebase, then pushes again; setting `git4code.push.autoUpdateIfRejected`.
+* Dialog: file tree, Force Push in the Push button menu, tag mode All / Current Branch.
+
+**Other**
+
+* Annotate: last name by default (`git4code.annotate.names`), Today / Yesterday, aligned columns.
+* Reword keeps lines starting with `#`.
+* Stash and shelf lists: readable subject, file count, Today.
+* New Worktree no longer deletes a branch that differs only in case.
+* Labels and menu order aligned with the original.
+
 ## 0.2.1
 
 **Log and history**

@@ -10,16 +10,36 @@ export interface StashEntry {
   hash: string;
   /** `On main: message` or `WIP on main: 1234567 subject`. */
   description: string;
+  /** The part after `On <branch>:`, as the original shows it (GitStashUtils.loadStashStack). */
+  message: string;
+  /** The branch the stash was created on, if the description names one. */
+  branch?: string;
+  /** Author time in seconds since the epoch. */
+  time: number;
+}
+
+/** Splits `On main: message` / `WIP on main: 1234567 subject` into branch and message. */
+export function parseStashDescription(description: string): { branch?: string; message: string } {
+  const colon = description.indexOf(':');
+  if (colon < 0) {
+    return { message: description.trim() };
+  }
+  const branch = description
+    .slice(0, colon)
+    .replace(/^(WIP on|On)\s+/, '')
+    .trim();
+  return { branch: branch === '' ? undefined : branch, message: description.slice(colon + 1).trim() };
 }
 
 export async function listStashes(source: GitSource): Promise<StashEntry[]> {
-  const output = await runGit(source, ['stash', 'list', '--format=%H %gs']);
+  const output = await runGit(source, ['stash', 'list', '--format=%H %at %gs']);
   return output
     .split('\n')
     .filter((line) => line !== '')
     .map((line, index) => {
-      const space = line.indexOf(' ');
-      return { index, hash: line.slice(0, space), description: line.slice(space + 1) };
+      const [hash = '', time = '0'] = line.split(' ', 2);
+      const description = line.slice(hash.length + time.length + 2);
+      return { index, hash, description, time: Number(time), ...parseStashDescription(description) };
     });
 }
 

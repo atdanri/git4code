@@ -4,6 +4,12 @@
  */
 import type { CommitFile } from './logProtocol';
 
+/**
+ * Push tags (GitPushTagMode): not at all, all tags (`--tags`, "All") or the annotated tags of the pushed commits
+ * (`--follow-tags`, "Current Branch").
+ */
+export type PushTags = false | 'all' | 'follow';
+
 export interface PushCommit {
   hash: string;
   subject: string;
@@ -39,5 +45,5 @@ export type PushFromWebview =
   | { type: 'target'; remote: string; target: string }
   | { type: 'files'; hash: string }
   | { type: 'showDiff'; hash: string; file: CommitFile }
-  | { type: 'push'; remote: string; target: string; force: boolean; tags: boolean }
+  | { type: 'push'; remote: string; target: string; force: boolean; tags: PushTags }
   | { type: 'cancel' };

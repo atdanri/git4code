@@ -1,14 +1,15 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { updateBranch, type UpdateMethod } from '../branches/update';
 import type { GitSource } from '../git/exec';
 import { runNetworkGit } from '../git/networkErrors';
-import { commitsInRange, isProtectedBranch } from '../git/operations';
+import { commitsInRange, hasUnmergedFiles, isProtectedBranch } from '../git/operations';
 import { isValidRefName } from '../git/refNames';
 import { revisionUri } from '../git/revisionUri';
 import { loadCommitDetails, resolveCommit } from '../log/logLoader';
 import { isHash, shortHash } from '../shared/hash';
 import type { CommitFile } from '../shared/logProtocol';
-import type { PushFromWebview, PushState, PushToWebview } from '../shared/pushProtocol';
+import type { PushFromWebview, PushState, PushTags, PushToWebview } from '../shared/pushProtocol';
 import { OperationStrings, PushStrings, Strings } from '../strings';
 import type { API, Repository } from '../typings/git';
 import { errorText } from '../util/ui';
@@ -46,8 +47,8 @@ export interface PushOptions {
    * The push is refused if the remote branch moved since (`--force-with-lease=<target>:<hash>`).
    */
   lease?: string;
-  /** Push all tags with the branch (`--tags`). */
-  tags: boolean;
+  /** Tags pushed with the branch: all (`--tags`) or those of the pushed commits (`--follow-tags`). */
+  tags: PushTags;
 }
 
 /**
@@ -75,10 +76,45 @@ export async function pushBranch(
     'push',
     ...(lease === undefined ? [] : [`--force-with-lease=refs/heads/${target}:${lease}`]),
     ...(setUpstream ? ['--set-upstream'] : []),
-    ...(tags ? ['--tags'] : []),
+    ...(tags === 'all' ? ['--tags'] : tags === 'follow' ? ['--follow-tags'] : []),
     remote,
     refspec,
   ]);
+}
+
+/**
+ * Whether the remote refused the push because it has commits the branch lacks (GitPushRepoResult REJECTED_NO_FF,
+ * "fetch first"). A refusal by a hook of the remote ("remote rejected") does not count.
+ */
+export function isRejectedPush(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const details = error as Error & { stderr?: unknown; stdout?: unknown };
+  const text = [error.message, details.stderr, details.stdout].filter((part) => typeof part === 'string').join('\n');
+  return /^\s*! \[rejected\]/m.test(text);
+}
+
+/** A failure whose text is complete as it is, shown without the "Push failed" prefix. */
+class PushMessage extends Error {}
+
+/**
+ * GitRejectedPushUpdateDialog: asks whether to merge or rebase after a rejected push. With the setting
+ * "Auto-update if push of the current branch was rejected" the update method of the settings is used silently.
+ */
+async function rejectedPushUpdateMethod(branch: string, scope: vscode.Uri): Promise<UpdateMethod | undefined> {
+  const config = vscode.workspace.getConfiguration('git4code', scope);
+  const method = config.get<string>('update.method', 'ask');
+  if (config.get<boolean>('push.autoUpdateIfRejected', false) && (method === 'merge' || method === 'rebase')) {
+    return method;
+  }
+  const answer = await vscode.window.showWarningMessage(
+    PushStrings.rejectedTitle,
+    { modal: true, detail: PushStrings.rejectedMessage(branch) },
+    PushStrings.rejectedMerge,
+    PushStrings.rejectedRebase,
+  );
+  return answer === PushStrings.rejectedMerge ? 'merge' : answer === PushStrings.rejectedRebase ? 'rebase' : undefined;
 }
 
 function body(): string {
@@ -95,13 +131,23 @@ function body(): string {
   </div>
   <div class="content">
     <div id="commits" class="list" tabindex="0" role="listbox"></div>
-    <div id="files" class="list files" tabindex="0" role="listbox"></div>
+    <div id="files" class="list files tree" tabindex="0" role="tree"></div>
   </div>
   <div class="footer">
     <label class="option"><input type="checkbox" id="tags"> ${text(PushStrings.pushTags)}</label>
+    <select id="tagMode" aria-label="${text(PushStrings.pushTags)}" disabled>
+      <option value="all">${text(PushStrings.tagsAll)}</option>
+      <option value="follow">${text(PushStrings.tagsCurrentBranch)}</option>
+    </select>
     <span class="spacer"></span>
-    <button id="push" class="primary">${text(Strings.push)}</button>
-    <button id="force">${text(OperationStrings.forcePush)}</button>
+    <span class="split">
+      <button id="push" class="primary">${text(Strings.push)}</button>
+      <button id="pushMenu" class="primary arrow" aria-label="${text(PushStrings.moreActions)}" aria-haspopup="menu"
+        aria-expanded="false"><span class="codicon codicon-chevron-down"></span></button>
+      <div id="pushOptions" class="menu" role="menu" hidden>
+        <button id="force" class="menu-item" role="menuitem">${text(OperationStrings.forcePush)}</button>
+      </div>
+    </span>
     <button id="cancel">${text(PushStrings.cancel)}</button>
   </div>`;
 }
@@ -152,7 +198,7 @@ export function showPushDialog(api: API, extensionUri: vscode.Uri, repository: R
     }
   };
 
-  const push = async (force: boolean, tags: boolean): Promise<void> => {
+  const push = async (force: boolean, tags: PushTags): Promise<void> => {
     if (!isValidRefName(target) || !remotes.includes(remote)) {
       return;
     }
@@ -182,21 +228,55 @@ export function showPushDialog(api: API, extensionUri: vscode.Uri, repository: R
         { location: vscode.ProgressLocation.Notification, title: PushStrings.pushing(targetName) },
         async () => {
           // Upstream is set only for a target that is new and a branch without tracked branch (GitPushTarget).
-          await pushBranch(repository, source, {
-            remote,
-            branch,
-            target,
-            setUpstream: !upstream && current === '',
-            lease: force ? lease : undefined,
-            tags,
-          });
+          const attempt = (): Promise<void> =>
+            pushBranch(repository, source, {
+              remote,
+              branch,
+              target,
+              setUpstream: !upstream && current === '',
+              lease: force ? lease : undefined,
+              tags,
+            });
+          try {
+            await attempt();
+          } catch (error) {
+            if (!isRejectedPush(error)) {
+              throw error;
+            }
+            // GitPushOperation offers the update only for a normal push of the current branch to its tracked branch.
+            if (force || upstream?.remote !== remote || upstream.name !== target) {
+              throw new PushMessage(PushStrings.rejected(targetName));
+            }
+            const method = await rejectedPushUpdateMethod(branch, repository.rootUri);
+            if (!method) {
+              throw new PushMessage(PushStrings.rejected(targetName));
+            }
+            try {
+              await updateBranch(
+                repository,
+                source,
+                { remote, ref: `refs/remotes/${remote}/${target}` },
+                method,
+                OperationStrings.updateProject,
+              );
+            } catch (updateError) {
+              throw new PushMessage(
+                (await hasUnmergedFiles(source).catch(() => false))
+                  ? PushStrings.rejectedAndConflicts
+                  : `${PushStrings.rejectedAndFailed}: ${errorText(updateError)}`,
+              );
+            }
+            await attempt();
+          }
         },
       );
       panel.dispose();
       void vscode.window.showInformationMessage(PushStrings.pushed(targetName));
     } catch (error) {
       post({ type: 'busy', busy: false });
-      void vscode.window.showErrorMessage(`${Strings.pushFailed}: ${errorText(error)}`);
+      void vscode.window.showErrorMessage(
+        error instanceof PushMessage ? error.message : `${Strings.pushFailed}: ${errorText(error)}`,
+      );
     } finally {
       await repository.status().catch(() => undefined);
     }

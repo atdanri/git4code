@@ -31,6 +31,16 @@ function edge(fromLane: number, y1: number, toLane: number, y2: number, color: n
   return svg('path', { d, class: colorClass(color) });
 }
 
+/** A short line with an arrow head in the middle of the row: a long line goes on out of sight (TerminalEdgePrintElement). */
+function terminal(lane: number, direction: 'up' | 'down', color: number): SVGPathElement {
+  const x = laneX(lane);
+  const middle = ROW_HEIGHT / 2;
+  const tip = direction === 'down' ? middle + 4 : middle - 4;
+  const back = direction === 'down' ? tip - 4 : tip + 4;
+  const line = direction === 'down' ? `M${x},0V${tip}` : `M${x},${ROW_HEIGHT}V${tip}`;
+  return svg('path', { d: `${line}M${x - 3},${back}L${x},${tip}L${x + 3},${back}`, class: colorClass(color) });
+}
+
 /**
  * The graph row of a list that is not a graph (with filters that hide parts of the history):
  * all commits on one line, open to the rows above and below.
@@ -47,11 +57,19 @@ export function linearGraphRow(hasAbove: boolean, hasBelow: boolean): GraphRow {
 }
 
 /** The graph of one row; the commit HEAD points to gets a ring around its node. */
-export function renderGraphCell(row: GraphRow, isHead: boolean): SVGSVGElement {
+/** `minWidth`: lanes the cell takes at least, so that the subjects of narrow rows line up. */
+export function renderGraphCell(row: GraphRow, isHead: boolean, minWidth = 0): SVGSVGElement {
   const middle = ROW_HEIGHT / 2;
-  const cell = svg('svg', { class: 'graph', width: row.width * LANE_WIDTH + 8, height: ROW_HEIGHT });
+  const width = Math.max(row.width, minWidth);
+  const cell = svg('svg', { class: 'graph', width: width * LANE_WIDTH + 8, height: ROW_HEIGHT });
   for (const line of row.pass) {
-    cell.append(edge(line.from, 0, line.to, ROW_HEIGHT, line.color));
+    if (line.arrow === 'down') {
+      cell.append(terminal(line.from, 'down', line.color));
+    } else if (line.arrow === 'up') {
+      cell.append(terminal(line.to, 'up', line.color));
+    } else {
+      cell.append(edge(line.from, 0, line.to, ROW_HEIGHT, line.color));
+    }
   }
   for (const line of row.up) {
     cell.append(edge(line.lane, 0, row.lane, middle, line.color));

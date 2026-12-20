@@ -13,8 +13,10 @@ import {
 } from '../shared/logProtocol';
 
 // %x00 between the fields and behind the last one; git adds a newline between commits.
-const COMMIT_FORMAT = ['%H', '%P', '%an', '%ae', '%at', '%ct', '%D', '%s'].map((field) => `${field}%x00`).join('');
-const COMMIT_FIELDS = 8;
+const COMMIT_FORMAT = ['%H', '%P', '%an', '%ae', '%cn', '%at', '%ct', '%D', '%s']
+  .map((field) => `${field}%x00`)
+  .join('');
+const COMMIT_FIELDS = 9;
 /** Options of every log: the format above, full ref names, and messages in UTF-8 whatever their encoding (GitLogUtil). */
 const LOG_OUTPUT = [`--format=${COMMIT_FORMAT}`, '--decorate=full', '--encoding=UTF-8'];
 
@@ -47,6 +49,7 @@ function parseCommits(output: string, root: string): LogCommit[] {
       parents = '',
       author = '',
       authorEmail = '',
+      committer = '',
       time = '',
       commitTime = '',
       decoration = '',
@@ -58,6 +61,7 @@ function parseCommits(output: string, root: string): LogCommit[] {
       parents: parents === '' ? [] : parents.split(' '),
       author,
       authorEmail,
+      committer,
       authorTime: Number(time),
       commitTime: Number(commitTime),
       subject,
@@ -78,8 +82,40 @@ export async function resolveCommit(source: GitSource, revision: string): Promis
 }
 
 /** Where the log starts: the branch of the filter, or all branches and tags. */
-function startArgs(filters: LogFilters): string[] {
-  return filters.branch === '' ? ['HEAD', '--branches', '--remotes', '--tags'] : [filters.branch];
+function startArgs(filters: LogFilters, intactRefs?: readonly string[]): string[] {
+  if (filters.branch !== '') {
+    return [filters.branch];
+  }
+  return intactRefs ? ['HEAD', ...intactRefs] : ['HEAD', '--branches', '--remotes', '--tags'];
+}
+
+/**
+ * The branches, remote branches and tags whose commit object exists. A ref to a missing object (after a gc, in a
+ * broken clone) makes `git log --branches` fail altogether; the original ignores such a ref (GitLogProviderTest).
+ */
+async function intactRefNames(source: GitSource, signal?: AbortSignal): Promise<string[]> {
+  const refs = (
+    await runGit(
+      source,
+      ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'],
+      { signal },
+    )
+  )
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const space = line.indexOf(' ');
+      return space > 0 ? [{ object: line.slice(0, space), name: line.slice(space + 1) }] : [];
+    });
+  if (refs.length === 0) {
+    return [];
+  }
+  const checked = (
+    await runGit(source, ['cat-file', '--batch-check'], {
+      input: refs.map((ref) => `${ref.object}\n`).join(''),
+      signal,
+    })
+  ).split(/\r?\n/);
+  return refs.filter((_, index) => !checked[index]?.endsWith(' missing')).map((ref) => ref.name);
 }
 
 /** The options that select commits by text, user and date, and the order of the commits. */
@@ -111,9 +147,9 @@ function selectionArgs(filters: LogFilters): string[] {
  * taken for one. With paths, history simplification would hide commits; like the original (GitLogProvider) the full
  * history is shown, without the merges that do not matter for the paths.
  */
-function filterArgs(filters: LogFilters): string[] {
+function filterArgs(filters: LogFilters, intactRefs?: readonly string[]): string[] {
   const history = filters.paths.length > 0 ? ['--full-history', '--simplify-merges'] : [];
-  return [...selectionArgs(filters), ...history, ...startArgs(filters), '--', ...filters.paths];
+  return [...selectionArgs(filters), ...history, ...startArgs(filters, intactRefs), '--', ...filters.paths];
 }
 
 /** File history across renames (GitFileHistory); every commit carries the path the file had there. */
@@ -124,8 +160,9 @@ async function loadFollowedFile(
   skip: number,
   limit: number,
   signal?: AbortSignal,
+  intactRefs?: readonly string[],
 ): Promise<LogPage> {
-  const request = { starts: startArgs(filters), path, filters: selectionArgs(filters), output: LOG_OUTPUT };
+  const request = { starts: startArgs(filters, intactRefs), path, filters: selectionArgs(filters), output: LOG_OUTPUT };
   const parse = (output: string): LogCommit[] => parseCommits(output, source.root);
   const page = await loadFileHistory(source, request, parse, skip, limit, signal);
   return {
@@ -158,23 +195,31 @@ export async function loadCommits(
   limit: number,
   signal?: AbortSignal,
   first = skip === 0,
+  intactRefs?: readonly string[],
 ): Promise<LogPage> {
   const [followed] = filters.paths;
   let page: LogPage;
   try {
     if (filters.follow && filters.paths.length === 1 && followed !== undefined) {
-      page = await loadFollowedFile(source, filters, followed, skip, limit, signal);
+      page = await loadFollowedFile(source, filters, followed, skip, limit, signal, intactRefs);
     } else {
       // One commit more than asked for tells whether there is another page.
       const output = await runGit(
         source,
-        ['log', ...LOG_OUTPUT, `--skip=${skip}`, `--max-count=${limit + 1}`, ...filterArgs(filters)],
+        ['log', ...LOG_OUTPUT, `--skip=${skip}`, `--max-count=${limit + 1}`, ...filterArgs(filters, intactRefs)],
         { signal },
       );
       const commits = parseCommits(output, source.root);
       page = { commits: commits.slice(0, limit), next: commits.length > limit ? skip + limit : undefined };
     }
   } catch (error) {
+    if (
+      intactRefs === undefined &&
+      filters.branch === '' &&
+      /bad object|missing object/i.test(error instanceof Error ? error.message : String(error))
+    ) {
+      return loadCommits(source, filters, skip, limit, signal, first, await intactRefNames(source, signal));
+    }
     // git log fails in a repository without commits (no HEAD) and for a branch filter on a branch this repository
     // does not have; both mean an empty log. Checked only after a failure, which spares every page a git process.
     const start = filters.branch === '' ? 'HEAD' : filters.branch;
@@ -288,17 +333,27 @@ export interface LogRefs {
 export async function loadRefs(source: GitSource): Promise<LogRefs> {
   const output = await runGit(source, [
     'for-each-ref',
-    '--format=%(refname)%00%(HEAD)%00%(objectname)',
+    '--format=%(refname)%00%(HEAD)%00%(objectname)%00%(upstream:track)%00%(upstream:short)',
     'refs/heads',
     'refs/remotes',
     'refs/tags',
   ]);
   const refs: LogRef[] = [];
   for (const line of output.split('\n')) {
-    const [name = '', head] = line.split('\0');
+    const [name = '', head, , track = '', upstream = ''] = line.split('\0');
     const ref = parseRefName(name);
-    if (ref) {
-      refs.push(head === '*' ? { ...ref, current: true } : ref);
+    // origin/HEAD only repeats the default branch of the remote; the branches tree of the original leaves it out.
+    if (ref && !(ref.kind === 'remote' && ref.name.endsWith('/HEAD'))) {
+      // Incoming and outgoing commits, shown next to the branch as in the branches tree of the original.
+      const ahead = Number(/ahead (\d+)/.exec(track)?.[1] ?? 0);
+      const behind = Number(/behind (\d+)/.exec(track)?.[1] ?? 0);
+      refs.push({
+        ...ref,
+        ...(head === '*' ? { current: true } : {}),
+        ...(ahead > 0 ? { ahead } : {}),
+        ...(behind > 0 ? { behind } : {}),
+        ...(ref.kind === 'local' && upstream !== '' ? { upstream } : {}),
+      });
     }
   }
   return { refs, signature: output };

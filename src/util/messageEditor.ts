@@ -3,14 +3,26 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-/** Lines of the file that are instructions, not part of the message; the same convention as git's own editor. */
-const COMMENT = '#';
+/**
+ * Line that separates the message from the instructions below it, like the scissors line of `git commit --verbose`.
+ * Only what follows this line is dropped, so lines of the message that start with '#' (`#123`, Markdown headings)
+ * stay part of it.
+ */
+export const SCISSORS = '# ------------------------ >8 ------------------------';
 
-/** The message without the instruction lines and without surrounding blank lines. */
-export function stripComments(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .filter((line) => !line.startsWith(COMMENT))
+/**
+ * The message without the instructions below the scissors line and without surrounding blank lines. If the user
+ * removed the scissors line, the instruction lines that were written below it are dropped one by one.
+ */
+export function stripComments(text: string, instructions: readonly string[] = []): string {
+  const lines = text.split(/\r?\n/);
+  const cut = lines.findIndex((line) => line.trimEnd() === SCISSORS);
+  if (cut >= 0) {
+    return lines.slice(0, cut).join('\n').trim();
+  }
+  const written = new Set(instructions.map((line) => `# ${line}`.trimEnd()));
+  return lines
+    .filter((line) => !written.has(line.trimEnd()))
     .join('\n')
     .trim();
 }
@@ -24,6 +36,12 @@ export async function editMessageInEditor(
   initial: string,
   instructions: readonly string[],
 ): Promise<string | undefined> {
+  const edited = await editTextInEditor(initial, instructions);
+  return edited === '' || edited === initial.trim() ? undefined : edited;
+}
+
+/** As `editMessageInEditor`, but returns the text as the user left it: unchanged, edited or empty. */
+export async function editTextInEditor(initial: string, instructions: readonly string[]): Promise<string> {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'git4code-message-'));
   // The file name gives the editor the language "Git Commit Message".
   const file = path.join(directory, 'COMMIT_EDITMSG');
@@ -31,7 +49,7 @@ export async function editMessageInEditor(
   try {
     await fs.writeFile(
       file,
-      `${initial.trimEnd()}\n\n${instructions.map((line) => `${COMMENT} ${line}`).join('\n')}\n`,
+      `${initial.trimEnd()}\n\n${SCISSORS}\n${instructions.map((line) => `# ${line}`).join('\n')}\n`,
     );
     await vscode.window.showTextDocument(uri, { preview: false });
 
@@ -50,8 +68,7 @@ export async function editMessageInEditor(
       });
     });
 
-    const edited = stripComments(await fs.readFile(file, 'utf8'));
-    return edited === '' || edited === initial.trim() ? undefined : edited;
+    return stripComments(await fs.readFile(file, 'utf8'), instructions);
   } finally {
     // On Windows the file can still be in use for a moment after its tab closed; a leftover temp file does no harm.
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);

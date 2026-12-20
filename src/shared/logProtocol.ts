@@ -11,6 +11,13 @@ export interface LogRef {
   name: string;
   /** Local branch that is checked out. */
   current?: boolean;
+  /** Local branch: commits it has that its upstream does not (outgoing), and the other way round (incoming). */
+  ahead?: number;
+  behind?: number;
+  /** Local branch: the remote branch it tracks, `origin/main`. */
+  upstream?: string;
+  /** Branch marked as favorite (or master/main by default): a star, listed right after the current branch. */
+  favorite?: boolean;
 }
 
 const REF_PREFIX: Record<RefKind, string> = {
@@ -54,6 +61,8 @@ export interface LogCommit {
   parents: string[];
   author: string;
   authorEmail: string;
+  /** Name of the committer; the table marks the author with `*` when it is someone else. */
+  committer?: string;
   /** Author time in seconds since the epoch. */
   authorTime: number;
   /** Commit time in seconds since the epoch: the order of the log (--date-order). */
@@ -166,7 +175,7 @@ export type LogFromWebview =
   | { type: 'refresh' }
   | { type: 'goToRef' }
   /** Toolbar of the branches tree; `ref` is the selected branch for `actions`. */
-  | { type: 'branchAction'; action: 'newBranch' | 'fetch' | 'actions'; ref?: string }
+  | { type: 'branchAction'; action: 'newBranch' | 'fetch' | 'actions' | 'favorite'; ref?: string }
   /** Without `cursor`: the first page. */
   | { type: 'load'; request: number; filters: LogFilters; cursor?: LogCursor }
   | { type: 'details'; root: string; hash: string }

@@ -123,7 +123,8 @@ body {
   color: var(--vscode-list-activeSelectionForeground);
 }
 
-.row .name {
+.row .name,
+.row .label {
   flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -137,9 +138,15 @@ body {
   font-size: 0.9em;
 }
 
-.row .date {
+/* The tree of the changed files (TreeView of the log) */
+.tree .row {
+  gap: 4px;
+  padding-left: 4px;
+}
+
+.twistie {
   flex: none;
-  margin-left: auto;
+  width: 16px;
 }
 
 .list:focus .row.selected .description {
@@ -221,6 +228,58 @@ button.primary:hover:not(:disabled) {
 button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* Push with an arrow for its options (JBOptionButton): Force Push */
+.split {
+  position: relative;
+  display: inline-flex;
+}
+
+.split #push {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split .arrow {
+  display: flex;
+  align-items: center;
+  padding: 4px 4px;
+  border-left: 1px solid var(--vscode-button-separator, transparent);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 2px);
+  z-index: 1;
+  min-width: 100%;
+  padding: 4px 0;
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  background: var(--vscode-menu-background);
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 3px 14px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--vscode-menu-foreground);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu-item:hover:not(:disabled),
+.menu-item:focus {
+  outline: none;
+  background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+  color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground));
 }
 
 button:focus-visible {

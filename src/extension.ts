@@ -2,9 +2,11 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { AnnotateController, type AnnotationCommitArgs } from './annotate/annotateController';
 import { BranchesController } from './branches/branchesController';
+import { favoriteBranches } from './branches/favorites';
 import { manageRemotes, resolveConflicts } from './commands/conflictsAndRemotes';
 import { fetchAllRemotes } from './commands/fetch';
 import { addFiles, copyPathFromRepositoryRoot, targetUris } from './commands/fileCommands';
+import { trackConflicts } from './commands/conflictsContext';
 import { GitMenu } from './commands/gitMenu';
 import { RepositoryOperations } from './commands/repositoryOperations';
 import { CommitViewProvider } from './commit/commitViewProvider';
@@ -33,6 +35,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     return;
   }
 
+  favoriteBranches.attach(context.workspaceState);
+  context.subscriptions.push(favoriteBranches);
+
   const operations = new RepositoryOperations(api, (repository) => {
     showPushDialog(api, context.extensionUri, repository);
   });
@@ -54,6 +59,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const stashView = new StashView(api);
   const worktreesView = new WorktreesView(api);
   const shelfView = new ShelfView(api, path.join(context.globalStorageUri.fsPath, 'shelf'));
+  context.subscriptions.push(trackConflicts(api));
   const gitMenu = new GitMenu(
     () => annotate.activeEditorAnnotated,
     () => operations.inProgress(),
@@ -128,6 +134,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command('git4code.pull', () => operations.pull()),
     command('git4code.merge', () => operations.merge()),
     command('git4code.rebase', () => operations.rebase()),
+    command('git4code.mergeCommit', () => operations.operationInProgress('mergeCommit')),
     command('git4code.mergeAbort', () => operations.operationInProgress('mergeAbort')),
     command('git4code.rebaseAbort', () => operations.operationInProgress('rebaseAbort')),
     command('git4code.rebaseContinue', () => operations.operationInProgress('rebaseContinue')),

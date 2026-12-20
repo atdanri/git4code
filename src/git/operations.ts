@@ -113,6 +113,41 @@ export async function isRebaseInProgress(source: GitSource): Promise<boolean> {
   return false;
 }
 
+export interface OperationState {
+  kind: OperationKind;
+  /** During a rebase: the branch being rebased (rebase-merge/head-name). */
+  branch?: string;
+}
+
+/**
+ * The operation in progress, as the branch widget of the original names it (GitOperationState): one git call for
+ * the paths of all state files, then a look at which of them exist.
+ */
+export async function operationInProgress(source: GitSource): Promise<OperationState | undefined> {
+  const names = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'] as const;
+  const paths = (await runGit(source, ['rev-parse', ...names.flatMap((name) => ['--git-path', name])]))
+    .split('\n')
+    .map((line) => path.resolve(source.root, line.trim()));
+  const exists = await Promise.all(
+    paths.map((file) =>
+      fs.stat(file).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  );
+  const rebaseDir = exists[0] ? paths[0] : exists[1] ? paths[1] : undefined;
+  if (rebaseDir !== undefined) {
+    const headName = await fs.readFile(path.join(rebaseDir, 'head-name'), 'utf8').catch(() => '');
+    const branch = headName.trim().replace(/^refs\/heads\//, '');
+    return { kind: 'rebase', ...(branch !== '' && branch !== 'detached HEAD' ? { branch } : {}) };
+  }
+  const kinds: OperationKind[] = ['merge', 'cherryPick', 'revert'];
+  const index = [exists[2], exists[3], exists[4]].findIndex(Boolean);
+  const kind = kinds[index];
+  return kind === undefined ? undefined : { kind };
+}
+
 /** Whether the index has unmerged paths (unresolved conflicts). */
 export async function hasUnmergedFiles(source: GitSource): Promise<boolean> {
   return (await runGit(source, ['ls-files', '--unmerged'])).trim() !== '';

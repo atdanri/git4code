@@ -136,6 +136,10 @@ suite('Repository operations', () => {
     );
     assert.match(stashes[0]?.hash ?? '', /^[0-9a-f]{40}$/);
     assert.deepStrictEqual(await stashFiles(source, stashes[0]?.hash ?? ''), [{ path: 'a.txt', status: 'modified' }]);
+    // Branch and message apart, as the stash list of the original shows them.
+    const [newest] = stashes;
+    assert.ok(newest);
+    assert.deepStrictEqual([newest.message, newest.branch, newest.time > 0], ['second', 'main', true]);
     await clearStashes(source);
     assert.deepStrictEqual(await listStashes(source), []);
   });

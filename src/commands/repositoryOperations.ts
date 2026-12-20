@@ -1,3 +1,5 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { loadBranches, type BranchInfo } from '../branches/branchOperations';
@@ -5,18 +7,30 @@ import { currentTrackedBranch, pickUpdateMethod, updateBranch } from '../branche
 import { runGit, type GitSource } from '../git/exec';
 import { runNetworkGit } from '../git/networkErrors';
 import { gitSource, pickRepository } from '../git/gitApi';
-import { isInProgress, isShallow, mergeRef, resetHead, type OperationKind, type ResetMode } from '../git/operations';
+import {
+  isInProgress,
+  isRebaseInProgress,
+  isShallow,
+  mergeRef,
+  resetHead,
+  type OperationKind,
+  type ResetMode,
+} from '../git/operations';
 import { createStash, dropStash, listStashes, stashBranch } from '../stash/stashOperations';
 import { resolveCommit } from '../log/logLoader';
 import { askStashBranchName, unstashEntry } from '../stash/stashView';
 import { OperationStrings, StashStrings, Strings } from '../strings';
 import type { API, Repository } from '../typings/git';
+import { shellQuote } from '../log/commitEditing';
+import { editTextInEditor } from '../util/messageEditor';
 import { errorText, runOperation } from '../util/ui';
+import { hasConflicts } from './conflictsContext';
 
-export type MenuState = Record<OperationKind, boolean> & { shallow: boolean };
+export type MenuState = Record<OperationKind, boolean> & { shallow: boolean; conflicts: boolean };
 
 export type OperationAction =
   | 'mergeAbort'
+  | 'mergeCommit'
   | 'rebaseAbort'
   | 'rebaseContinue'
   | 'rebaseSkip'
@@ -252,7 +266,7 @@ export class RepositoryOperations {
     return undefined;
   }
 
-  /** Git.Merge.Abort, Git.Rebase.*, Git.CherryPick.*, Git.Revert.Abort */
+  /** Git.Merge.Abort, Git.Merge.Commit, Git.Rebase.*, Git.CherryPick.*, Git.Revert.Abort */
   async operationInProgress(action: OperationAction): Promise<void> {
     const kind = (['merge', 'rebase', 'cherryPick', 'revert'] as const).find((candidate) =>
       action.startsWith(candidate),
@@ -267,8 +281,10 @@ export class RepositoryOperations {
     const git = (...args: string[]): Promise<string> => runGit(source, args, { editor: { message: 'true' } });
     const tasks: Record<OperationAction, () => Promise<unknown>> = {
       mergeAbort: () => repository.mergeAbort(),
+      // GitMerger.mergeCommit: commits with the prepared MERGE_MSG.
+      mergeCommit: () => git('commit', '--no-edit'),
       rebaseAbort: () => repository.rebaseAbort(),
-      rebaseContinue: () => git('rebase', '--continue'),
+      rebaseContinue: () => continueRebase(source),
       rebaseSkip: () => git('rebase', '--skip'),
       cherryPickAbort: () => git('cherry-pick', '--abort'),
       cherryPickContinue: () => git('cherry-pick', '--continue'),
@@ -283,6 +299,7 @@ export class RepositoryOperations {
       (await this.repositoryInProgress(kind)) !== undefined;
     return {
       shallow: (await this.shallowRepository()) !== undefined,
+      conflicts: hasConflicts(this.api),
       merge: await active('merge'),
       rebase: await active('rebase'),
       cherryPick: await active('cherryPick'),
@@ -396,7 +413,7 @@ export class RepositoryOperations {
         { label: OperationStrings.applyStash, run: unstash(false, false) },
         { label: OperationStrings.applyStash, ...reinstateIndex, run: unstash(false, true) },
         {
-          label: `${StashStrings.unstashAsBranch}…`,
+          label: StashStrings.unstashAs,
           run: async () => {
             const branch = await askStashBranchName();
             if (branch) {
@@ -429,7 +446,8 @@ export class RepositoryOperations {
     for (const repository of this.api.repositories) {
       const active =
         kind === 'rebase'
-          ? repository.state.rebaseCommit !== undefined
+          ? // A rebase that stopped at `break` or a failed `exec` has no REBASE_HEAD, which `rebaseCommit` is read from.
+            repository.state.rebaseCommit !== undefined || (await isRebaseInProgress(this.source(repository)))
           : await isInProgress(this.source(repository), kind);
       if (active) {
         return repository;
@@ -466,5 +484,41 @@ export class RepositoryOperations {
 
   private source(repository: Repository): GitSource {
     return gitSource(this.api, repository);
+  }
+}
+
+/**
+ * Git.Rebase.Continue. When the stopped commit gets committed, git asks for its message: as in
+ * GitInteractiveRebaseEditorHandler the user edits it first, and an empty message cancels. The message is kept
+ * as written, lines with '#' included, like the original does.
+ */
+async function continueRebase(source: GitSource): Promise<void> {
+  const staged = await runGit(source, ['diff', '--cached', '--quiet']).then(
+    () => false,
+    () => true,
+  );
+  if (!staged) {
+    await runGit(source, ['rebase', '--continue'], { editor: { message: 'true' } });
+    return;
+  }
+  const read = async (name: string): Promise<string | undefined> => {
+    const file = (await runGit(source, ['rev-parse', '--git-path', name])).trim();
+    return fs.readFile(path.resolve(source.root, file), 'utf8').catch(() => undefined);
+  };
+  const proposed = (await read('MERGE_MSG')) ?? (await read('rebase-merge/message')) ?? '';
+  const message = await editTextInEditor(proposed, OperationStrings.rebaseMessageInstructions(source.root));
+  if (message === '') {
+    return;
+  }
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'git4code-continue-'));
+  try {
+    const file = path.join(directory, 'message');
+    await fs.writeFile(file, `${message}\n`);
+    // Only the first message request gets the edited text; later ones (a squash further down) keep git's proposal.
+    // git cleans the message up as after its own editor: the '#' lines (`# Conflicts:`) are dropped, as in the original.
+    const editor = `sh -c 'test -f "$0" && mv "$0" "$1" || :' ${shellQuote(file)}`;
+    await runGit(source, ['rebase', '--continue'], { editor: { message: editor } });
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
   }
 }
